@@ -23,7 +23,7 @@ on:
         required: false
         default: "true"
       models_run_id:
-        description: "复用该 run 的已训练模型，跳过训练（仅重跑盲测），可留空"
+        description: "复用该 run 的已训练模型，跳过训练（仅重跑盲测），可留空；逗号分隔多个 run 时把它们的分类器合并成 ensemble"
         required: false
         default: ""
       train_max_episodes:
@@ -122,17 +122,38 @@ jobs:
           MODELS_RUN: ${{ inputs.models_run_id }}
         run: |
           set -euo pipefail
-          name=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$MODELS_RUN/artifacts" \
-            --jq '.artifacts[] | select(.name | startswith("dai-release-blind-")) | .name' \
-            | head -1)
-          if [ -z "$name" ]; then
-            echo "run $MODELS_RUN 没有模型 artifact" >&2
+          # 支持逗号分隔的多个 run：多个分类器成员合并成 ensemble，边界模型取第一个。
+          mkdir -p out/models
+          members=()
+          boundary=""
+          IFS=',' read -ra runs <<< "$MODELS_RUN"
+          for run in "${runs[@]}"; do
+            run=$(echo "$run" | tr -d '[:space:]')
+            [ -z "$run" ] && continue
+            name=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" \
+              --jq '.artifacts[] | select(.name | startswith("dai-release-blind-")) | .name' \
+              | head -1)
+            if [ -z "$name" ]; then
+              echo "run $run 没有模型 artifact" >&2
+              exit 1
+            fi
+            gh run download "$run" -n "$name" -D "out/models/$run" --repo "$GITHUB_REPOSITORY"
+            members+=("out/models/$run/ad_model.json")
+            if [ -z "$boundary" ]; then
+              boundary="out/models/$run/boundary_model.json"
+            fi
+          done
+          if [ ${#members[@]} -eq 0 ]; then
+            echo "models_run_id 未解析出任何模型" >&2
             exit 1
           fi
-          mkdir -p out/models
-          gh run download "$MODELS_RUN" -n "$name" -D out/models --repo "$GITHUB_REPOSITORY"
-          cp out/models/ad_model.json out/release/ad_model.json
-          cp out/models/boundary_model.json out/release/boundary_model.json
+          if [ ${#members[@]} -eq 1 ]; then
+            cp "${members[0]}" out/release/ad_model.json
+          else
+            python scripts/merge_models.py --out out/release/ad_model.json --model "${members[@]}"
+          fi
+          cp "$boundary" out/release/boundary_model.json
+          ls -la out/release/ad_model.json out/release/boundary_model.json
           ls -la out/release/ad_model.json out/release/boundary_model.json
       - name: Verify MLP export
         if: inputs.models_run_id == '' && inputs.classifier == 'mlp'

@@ -116,5 +116,99 @@ class MlpRoundTripTest(unittest.TestCase):
             self.assertIsNone(AdModel.load(path))
 
 
+class EnsembleModelTest(unittest.TestCase):
+    """集成逻辑只做概率平均，用手搭的单层 MLP 即可验证，不依赖 sklearn。"""
+
+    def _member(self, slope: float, dim: int) -> dict:
+        weights = np.zeros((dim, 1))
+        weights[0, 0] = slope
+        return {
+            "mean": np.zeros(dim).tolist(),
+            "scale": np.ones(dim).tolist(),
+            "layers": [
+                {
+                    "weights": weights.tolist(),
+                    "bias": [0.0],
+                    "activation": "logistic",
+                }
+            ],
+        }
+
+    def _payload(self, member: dict, features: list[str]) -> dict:
+        return {
+            "kind": "mlp",
+            "feature_schema": WINDOW_FEATURE_SCHEMA,
+            "input_schema": CONTEXT_SCHEMA,
+            "context_spans": list(CONTEXT_SPANS),
+            "features": features,
+            "threshold": 0.7,
+            "metrics": {},
+            **member,
+        }
+
+    def test_ensemble_averages_its_members(self) -> None:
+        features = context_feature_names(list(WINDOW_FEATURES))
+        first = self._payload(self._member(1.0, len(features)), features)
+        second = self._payload(self._member(3.0, len(features)), features)
+        times = np.arange(0.0, 3.0, 0.5)
+        base = np.zeros((len(times), len(WINDOW_FEATURES)), dtype=np.float32)
+        base[:, 0] = 1.0
+        with tempfile.TemporaryDirectory() as folder:
+            folder_path = Path(folder)
+            paths = []
+            for index, payload in enumerate((first, second)):
+                path = folder_path / f"m{index}.json"
+                path.write_text(json.dumps(payload), encoding="utf-8")
+                paths.append(path)
+            ensemble_path = folder_path / "ensemble.json"
+            merged = {
+                "version": 1,
+                "kind": "ensemble",
+                "feature_schema": WINDOW_FEATURE_SCHEMA,
+                "input_schema": CONTEXT_SCHEMA,
+                "context_spans": list(CONTEXT_SPANS),
+                "speech_cues": False,
+                "features": features,
+                "threshold": 0.7,
+                "members": [first, second],
+            }
+            ensemble_path.write_text(json.dumps(merged), encoding="utf-8")
+            loaded = AdModel.load(ensemble_path)
+            self.assertIsNotNone(loaded)
+            assert loaded is not None
+            self.assertEqual(loaded.kind, "ensemble")
+            self.assertEqual(len(loaded.members), 2)
+            single = [
+                AdModel.load(path).predict(base, list(WINDOW_FEATURES), times)
+                for path in paths
+            ]
+            expected = np.vstack(single).mean(axis=0)
+            actual = loaded.predict(base, list(WINDOW_FEATURES), times)
+            self.assertTrue(np.allclose(actual, expected, atol=1e-12))
+            # 两个成员本身不同，平均值必须落在两者之间而不是复制其中一个。
+            self.assertGreater(float(np.max(np.abs(single[0] - single[1]))), 0.1)
+            self.assertTrue(np.all(actual > single[0]) and np.all(actual < single[1]))
+
+    def test_ensemble_rejects_mismatched_feature_contracts(self) -> None:
+        features = context_feature_names(list(WINDOW_FEATURES))
+        first = self._payload(self._member(1.0, len(features)), features)
+        second = self._payload(self._member(2.0, len(features)), features)
+        second["context_spans"] = [1.0, 2.0, 3.0]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "ensemble.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "kind": "ensemble",
+                        "feature_schema": WINDOW_FEATURE_SCHEMA,
+                        "input_schema": CONTEXT_SCHEMA,
+                        "members": [first, second],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertIsNone(AdModel.load(path))
+
+
 if __name__ == "__main__":
     unittest.main()
