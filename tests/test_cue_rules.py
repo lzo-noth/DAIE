@@ -4,7 +4,12 @@ import unittest
 
 import numpy as np
 
-from dai_detect.cue_rules import rescue_missed_sponsor_reads, suppress_bumper_reads
+from dai_detect.cue_rules import (
+    dedupe_overlapping_events,
+    rescue_missed_sponsor_reads,
+    split_events_at_sponsor_phrases,
+    suppress_bumper_reads,
+)
 from dai_detect.speech_cues import bumper_times, sponsor_phrase_times
 
 
@@ -76,6 +81,49 @@ class RescueRuleTest(unittest.TestCase):
             [], times, probabilities, [30.0], min_ad_s=10.0
         )
         self.assertEqual(events, [])
+
+
+class PhraseSplitTest(unittest.TestCase):
+    def test_inner_announcements_split_a_merged_pod(self) -> None:
+        events = [_event(100.0, 170.0)]
+        pieces = split_events_at_sponsor_phrases(events, [130.0, 150.0], min_ad_s=10.0)
+        self.assertEqual([(p["start"], p["end"]) for p in pieces], [(100.0, 130.0), (130.0, 150.0), (150.0, 170.0)])
+        self.assertEqual(pieces[1]["evidence"]["boundary_kind"], "cue_split")
+
+    def test_announcements_too_close_to_the_edges_are_ignored(self) -> None:
+        events = [_event(100.0, 130.0)]
+        pieces = split_events_at_sponsor_phrases(events, [104.0, 127.0], min_ad_s=10.0)
+        self.assertEqual(len(pieces), 1)
+
+    def test_tail_announcement_rescues_the_rest_of_the_read(self) -> None:
+        # 事件在尾部被解码器过早截断：兜底事件应从锚点起接管后半段。
+        times = np.arange(0.0, 120.0, 0.5)
+        probabilities = np.full(len(times), 0.05)
+        probabilities[int(np.searchsorted(times, 82.0)):int(np.searchsorted(times, 96.0))] = 0.55
+        events = [_event(80.0, 86.0)]
+        rescued = rescue_missed_sponsor_reads(
+            events, times, probabilities, [82.0], min_ad_s=10.0
+        )
+        self.assertEqual(len(rescued), 1)
+        self.assertAlmostEqual(rescued[0]["start"], 82.0, places=2)
+        self.assertGreater(rescued[0]["end"], 90.0)
+
+
+class DedupeTest(unittest.TestCase):
+    def test_contained_duplicate_is_dropped(self) -> None:
+        events = [_event(0.0, 50.0), _event(10.0, 40.0)]
+        kept = dedupe_overlapping_events(events, min_ad_s=10.0)
+        self.assertEqual([(e["start"], e["end"]) for e in kept], [(0.0, 50.0)])
+
+    def test_partial_overlap_is_trimmed_to_the_later_event(self) -> None:
+        events = [_event(0.0, 30.0), _event(20.0, 50.0)]
+        kept = dedupe_overlapping_events(events, min_ad_s=10.0)
+        self.assertEqual([(e["start"], e["end"]) for e in kept], [(0.0, 20.0), (20.0, 50.0)])
+
+    def test_short_leftover_is_replaced_by_the_specific_event(self) -> None:
+        events = [_event(0.0, 12.0), _event(8.0, 40.0)]
+        kept = dedupe_overlapping_events(events, min_ad_s=10.0)
+        self.assertEqual([(e["start"], e["end"]) for e in kept], [(8.0, 40.0)])
 
 
 class BumperSuppressionTest(unittest.TestCase):
