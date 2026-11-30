@@ -214,6 +214,68 @@ def phrase_times(segments: list[dict]) -> list[float]:
     )
 
 
+# 只有“明确宣告赞助商口播开始”的短语才配做兜底锚点；"go to"、"dot com" 之类
+# 在节目正文里也会出现，不能单凭它起一条事件。
+_SPONSOR_PHRASES: tuple[tuple[str, ...], ...] = (
+    ("this", "message", "comes", "from"),
+    ("brought", "to", "you", "by"),
+    ("sponsored", "by"),
+    ("supported", "by"),
+    ("our", "sponsors"),
+    ("support", "for"),
+)
+
+# 台标、节目预告、片尾曲目单等“节目家具”：声学上常像广告，文本上是负向线索。
+_BUMPER_PHRASES: tuple[tuple[str, ...], ...] = (
+    ("we", "ll", "be", "back"),
+    ("we", "will", "be", "back"),
+    ("you", "re", "listening", "to"),
+    ("you", "are", "listening", "to"),
+    ("here", "s", "your", "host"),
+    ("from", "npr", "and"),
+    ("from", "npr"),
+    ("coming", "up", "next"),
+    ("stay", "with", "us"),
+    ("this", "is", "npr"),
+)
+
+
+def _phrase_hits(
+    words: list[tuple[str, float]], phrases: tuple[tuple[str, ...], ...]
+) -> list[float]:
+    lowered = [token for token, _ in words]
+    starts = [at for _, at in words]
+    hits: list[float] = []
+    for phrase in phrases:
+        width = len(phrase)
+        for index in range(len(lowered) - width + 1):
+            if tuple(lowered[index : index + width]) == phrase:
+                hits.append((starts[index] + starts[index + width - 1]) / 2.0)
+    hits.sort()
+    # 同一句话可能命中多个重叠短语（"from npr" 与 "from npr and"），只留一次。
+    deduped: list[float] = []
+    for at in hits:
+        if not deduped or at - deduped[-1] > 2.0:
+            deduped.append(at)
+    return deduped
+
+
+def sponsor_phrase_times(segments: list[dict]) -> list[float]:
+    """Times of explicit sponsor-read announcements only."""
+    _, words = _words(segments)
+    if not words:
+        return []
+    return _phrase_hits(words, _SPONSOR_PHRASES)
+
+
+def bumper_times(segments: list[dict]) -> list[float]:
+    """Times of show-furniture lines that should not start an ad event."""
+    _, words = _words(segments)
+    if not words:
+        return []
+    return _phrase_hits(words, _BUMPER_PHRASES)
+
+
 def attach_speech_cues(windows: dict, segments: list[dict]) -> dict:
     """Append content cues to a window payload, keeping names aligned."""
     times = np.asarray(windows.get("times", []), dtype=np.float64)

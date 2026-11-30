@@ -24,8 +24,9 @@ from .decode_config import DEFAULT_MAX_GAP_S, DEFAULT_SEARCH_S, resolve_threshol
 from .features import FeatureExtractor
 from .forensic import StereoForensicExtractor
 from .refinement import refine_events
+from .cue_rules import rescue_missed_sponsor_reads, suppress_bumper_reads
 from .single_features import build_windows
-from .speech_cues import attach_speech_cues, marker_times, phrase_times
+from .speech_cues import attach_speech_cues, marker_times, phrase_times, sponsor_phrase_times
 from .temporal_decoder import decode_windows
 
 TIMELINE_VERSION = 1
@@ -51,6 +52,8 @@ class SingleConfig:
     # 词级转写（运行时由离线 ASR 产生）。模型声明 speech_cues 时必须提供，
     # 否则内容线索会全为 0，等于让模型少看证据却照样输出结果。
     transcript_segments: Optional[list] = None
+    # 转写里的台标语/赞助商话术是声学之外的独立证据：默认开启这两条后处理规则。
+    cue_rules: bool = True
     # 没有现成转写时允许调用离线 ASR（faster-whisper）生成词级时间。
     auto_transcribe: bool = False
     asr_model: Optional[str] = None
@@ -240,6 +243,18 @@ def analyze_single(
                 "cue_phrases": phrase_times(cfg.transcript_segments),
             }
         events = refine_events(decoded, change, search_s=cfg.search_s, min_duration=cfg.min_ad_s)
+        if cfg.transcript_segments is not None and cfg.cue_rules:
+            # 文本证据在声学证据之外：先掐掉台标/预告语误报，再给未被覆盖的
+            # 赞助商话术补事件（盲测里 16/21 的漏检都带明确开场话术）。
+            events = suppress_bumper_reads(events, cfg.transcript_segments)
+            events = rescue_missed_sponsor_reads(
+                events,
+                windows["times"],
+                probabilities,
+                sponsor_phrase_times(cfg.transcript_segments),
+                cfg.min_ad_s,
+                span_s=cfg.span_s,
+            )
     else:
         events = [
             {
