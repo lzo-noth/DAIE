@@ -276,6 +276,62 @@ def bumper_times(segments: list[dict]) -> list[float]:
     return _phrase_hits(words, _BUMPER_PHRASES)
 
 
+def repeated_phrase_times(
+    segments: list[dict],
+    words: int = 10,
+    min_occurrences: int = 3,
+    min_gap_s: float = 120.0,
+    join_gap_s: float = 1.5,
+) -> list[float]:
+    """Start times of long passages that repeat verbatim within one episode.
+
+    Pre-recorded sponsor copy is read from the same script several times in a
+    single episode (DSM's Verizon read appears three times), while ordinary
+    narration does not repeat ten-word runs minutes apart. This gives feeds that
+    never announce their sponsor ("host-read" shows) a wording anchor without
+    touching feeds that do announce, where phrase anchors already cover them.
+    """
+    _, tokens_with_times = _words(segments)
+    if len(tokens_with_times) < words * min_occurrences:
+        return []
+    tokens = [token for token, _ in tokens_with_times]
+    times = [at for _, at in tokens_with_times]
+    index: dict[tuple[str, ...], list[int]] = {}
+    for position in range(len(tokens) - words + 1):
+        index.setdefault(tuple(tokens[position : position + words]), []).append(position)
+
+    flagged = [False] * len(tokens)
+    for positions in index.values():
+        if len(positions) < min_occurrences:
+            continue
+        spaced = [positions[0]]
+        for position in positions[1:]:
+            if times[position] - times[spaced[-1]] >= min_gap_s:
+                spaced.append(position)
+        if len(spaced) < min_occurrences:
+            continue
+        for position in spaced:
+            for offset in range(position, min(position + words, len(tokens))):
+                flagged[offset] = True
+
+    anchors: list[float] = []
+    index = 0
+    while index < len(flagged):
+        if not flagged[index]:
+            index += 1
+            continue
+        end = index
+        while (
+            end + 1 < len(flagged)
+            and flagged[end + 1]
+            and times[end + 1] - times[end] <= join_gap_s
+        ):
+            end += 1
+        anchors.append(times[index])
+        index = end + 1
+    return anchors
+
+
 def attach_speech_cues(windows: dict, segments: list[dict]) -> dict:
     """Append content cues to a window payload, keeping names aligned."""
     times = np.asarray(windows.get("times", []), dtype=np.float64)

@@ -51,6 +51,7 @@ def rescue_missed_sponsor_reads(
     phrases: list[float] | None,
     min_ad_s: float,
     span_s: float = 1.0,
+    floor: float = RESCUE_FLOOR,
 ) -> list[dict]:
     """Start an event at each uncovered sponsor phrase with moderate evidence."""
     times = np.asarray(times, dtype=np.float64)
@@ -66,7 +67,7 @@ def rescue_missed_sponsor_reads(
         if high <= low:
             continue
         window = smooth[low:high]
-        if float(np.max(window)) < RESCUE_FLOOR:
+        if float(np.max(window)) < floor:
             continue
         # 事件终点取话术之后“声学证据最后一次站住”的位置，避免把整段节目吞进来。
         last = low

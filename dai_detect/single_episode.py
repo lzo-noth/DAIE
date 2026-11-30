@@ -30,7 +30,13 @@ from .cue_rules import (
     suppress_unanchored_events,
 )
 from .single_features import build_windows
-from .speech_cues import attach_speech_cues, marker_times, phrase_times, sponsor_phrase_times
+from .speech_cues import (
+    attach_speech_cues,
+    marker_times,
+    phrase_times,
+    repeated_phrase_times,
+    sponsor_phrase_times,
+)
 from .temporal_decoder import decode_windows
 
 TIMELINE_VERSION = 1
@@ -263,6 +269,19 @@ def analyze_single(
             # 兜底事件天然落在锚点上，这一步只会过滤既无话术、又远离所有
             # 话术锚点的检出（公告型 feed 里的台标/推广混入）。
             events = suppress_unanchored_events(events, anchors)
+            if 0 < len(anchors) < 3:
+                # 不念开场白、但会把同一段预录口播连读多次的节目（DSM 的
+                # Verizon 读稿）：用“同集内重复的长段落”当锚点，门槛更高。
+                repeated = repeated_phrase_times(cfg.transcript_segments)
+                events = rescue_missed_sponsor_reads(
+                    events,
+                    windows["times"],
+                    probabilities,
+                    repeated,
+                    cfg.min_ad_s,
+                    span_s=cfg.span_s,
+                    floor=0.45,
+                )
     else:
         events = [
             {

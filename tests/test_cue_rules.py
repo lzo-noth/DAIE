@@ -9,7 +9,11 @@ from dai_detect.cue_rules import (
     suppress_bumper_reads,
     suppress_unanchored_events,
 )
-from dai_detect.speech_cues import bumper_times, sponsor_phrase_times
+from dai_detect.speech_cues import (
+    bumper_times,
+    repeated_phrase_times,
+    sponsor_phrase_times,
+)
 
 
 def _segments(*items: tuple[float, float, str]) -> list[dict]:
@@ -81,6 +85,18 @@ class RescueRuleTest(unittest.TestCase):
         )
         self.assertEqual(events, [])
 
+    def test_a_stricter_floor_blocks_borderline_evidence(self) -> None:
+        times = np.arange(0.0, 60.0, 0.5)
+        probabilities = np.full(len(times), 0.40)
+        self.assertEqual(
+            rescue_missed_sponsor_reads([], times, probabilities, [30.0], min_ad_s=10.0, floor=0.45),
+            [],
+        )
+        self.assertEqual(
+            len(rescue_missed_sponsor_reads([], times, probabilities, [30.0], min_ad_s=10.0, floor=0.35)),
+            1,
+        )
+
 
 class UnanchoredSuppressionTest(unittest.TestCase):
     def test_far_event_is_dropped_in_a_feed_that_announces_ads(self) -> None:
@@ -102,6 +118,29 @@ class UnanchoredSuppressionTest(unittest.TestCase):
         anchors = [10.0, 200.0, 400.0]
         events = [_event(190.0, 220.0)]
         self.assertEqual(len(suppress_unanchored_events(events, anchors)), 1)
+
+
+class RepeatedCopyTest(unittest.TestCase):
+    AD = (
+        "verizon knows that holiday math can be complicated okay let us see "
+        "we got the four kids four gifts each six teacher gifts"
+    )
+
+    def test_copy_read_three_times_anchors_each_read(self) -> None:
+        segments = _segments(
+            (100.0, 110.0, "and then the show went on with an interview about town life today"),
+            (300.0, 310.0, self.AD),
+            (900.0, 910.0, self.AD),
+            (1500.0, 1510.0, self.AD),
+        )
+        anchors = repeated_phrase_times(segments)
+        self.assertEqual(len(anchors), 3)
+        self.assertAlmostEqual(anchors[0], 300.0, delta=1.0)
+        self.assertAlmostEqual(anchors[2], 1500.0, delta=1.0)
+
+    def test_copy_read_twice_is_not_repeated_enough(self) -> None:
+        segments = _segments((300.0, 310.0, self.AD), (900.0, 910.0, self.AD))
+        self.assertEqual(repeated_phrase_times(segments), [])
 
 
 class BumperSuppressionTest(unittest.TestCase):
