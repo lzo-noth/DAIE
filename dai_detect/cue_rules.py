@@ -15,6 +15,8 @@ available. They never read labels.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from .speech_cues import bumper_times, sponsor_phrase_times
@@ -26,6 +28,27 @@ RESCUE_LOOKAHEAD_S = 30.0
 # 抑制前要求事件内部没有任何赞助商话术；台标事件里通常也不会出现。
 BUMPER_LEAD_S = 1.5
 BUMPER_TRAIL_S = 6.0
+
+# 商业措辞：第三方广告几乎总会给域名、优惠码或价格；节目自己的推广常用 .org。
+_COMMERCIAL_DOMAIN = re.compile(
+    r"\b[a-z0-9][a-z0-9.-]*\.(?:com|net|co|io|fm|tv)\b"
+)
+_COMMERCIAL_WORDS = frozenset(
+    {
+        "code",
+        "offer",
+        "discount",
+        "trial",
+        "subscription",
+        "promo",
+        "deal",
+        "coupon",
+        "percent",
+        "price",
+        "pricing",
+        "save",
+    }
+)
 
 
 def _smooth(values: np.ndarray) -> np.ndarray:
@@ -142,6 +165,38 @@ def suppress_unanchored_events(
         if index < len(ordered):
             candidates.append(abs(ordered[index] - start))
         if candidates and min(candidates) <= max_distance_s:
+            kept.append(event)
+    return kept
+
+
+def suppress_uncommercial_events(
+    events: list[dict],
+    segments: list[dict] | None,
+    anchors: list[float] | None,
+) -> list[dict]:
+    """In shows that never announce a sponsor, require commercial wording.
+
+    The Moth never says "this message comes from…": its third-party ads sell
+    with a domain and an offer ("vistaprint.com", "use code NEW20"), while the
+    show's own promos point at themoth.org and the ordinary storytelling has no
+    commercial wording at all. Only applied when the episode has no sponsor
+    announcement whatsoever, so announced feeds are untouched.
+    """
+    if not events or not segments or anchors:
+        return events
+    kept: list[dict] = []
+    for event in events:
+        start = float(event["start"])
+        end = float(event["end"])
+        text = " ".join(
+            str(segment.get("text") or "")
+            for segment in segments
+            if float(segment.get("end_s", 0.0)) > start
+            and float(segment.get("start_s", 0.0)) < end
+        ).casefold()
+        if _COMMERCIAL_DOMAIN.search(text) or any(
+            word in text.split() for word in _COMMERCIAL_WORDS
+        ):
             kept.append(event)
     return kept
 

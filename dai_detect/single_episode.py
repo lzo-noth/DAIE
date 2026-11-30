@@ -27,6 +27,7 @@ from .refinement import refine_events
 from .cue_rules import (
     rescue_missed_sponsor_reads,
     suppress_bumper_reads,
+    suppress_uncommercial_events,
     suppress_unanchored_events,
 )
 from .single_features import build_windows
@@ -282,6 +283,9 @@ def analyze_single(
                     span_s=cfg.span_s,
                     floor=0.45,
                 )
+            # 完全不宣告赞助商的节目（The Moth）里，故事段落和台内推广都没有
+            # 商业措辞；只有带域名/优惠码/价格的检出才算第三方广告。
+            events = suppress_uncommercial_events(events, cfg.transcript_segments, anchors)
     else:
         events = [
             {

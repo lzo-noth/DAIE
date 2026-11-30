@@ -7,6 +7,7 @@ import numpy as np
 from dai_detect.cue_rules import (
     rescue_missed_sponsor_reads,
     suppress_bumper_reads,
+    suppress_uncommercial_events,
     suppress_unanchored_events,
 )
 from dai_detect.speech_cues import (
@@ -141,6 +142,28 @@ class RepeatedCopyTest(unittest.TestCase):
     def test_copy_read_twice_is_not_repeated_enough(self) -> None:
         segments = _segments((300.0, 310.0, self.AD), (900.0, 910.0, self.AD))
         self.assertEqual(repeated_phrase_times(segments), [])
+
+
+class UncommercialSuppressionTest(unittest.TestCase):
+    def test_storytelling_without_commercial_cues_is_dropped(self) -> None:
+        segments = _segments((100.0, 130.0, "After wildfire comes new growth. After someone dies, we sit shiva."))
+        events = [_event(100.0, 130.0)]
+        self.assertEqual(suppress_uncommercial_events(events, segments, []), [])
+
+    def test_ad_with_commercial_domain_is_kept(self) -> None:
+        segments = _segments((100.0, 130.0, "Use code NEW20 at vistaprint.com for 20% off."))
+        events = [_event(100.0, 130.0)]
+        self.assertEqual(len(suppress_uncommercial_events(events, segments, [])), 1)
+
+    def test_show_own_org_promo_is_dropped(self) -> None:
+        segments = _segments((100.0, 130.0, "To see photos of Lori, go to themoth.org."))
+        events = [_event(100.0, 130.0)]
+        self.assertEqual(suppress_uncommercial_events(events, segments, []), [])
+
+    def test_announced_feed_is_untouched(self) -> None:
+        segments = _segments((100.0, 130.0, "We all die. No matter your religion."))
+        events = [_event(100.0, 130.0)]
+        self.assertEqual(len(suppress_uncommercial_events(events, segments, [10.0])), 1)
 
 
 class BumperSuppressionTest(unittest.TestCase):
