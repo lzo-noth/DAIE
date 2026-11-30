@@ -24,12 +24,7 @@ from .decode_config import DEFAULT_MAX_GAP_S, DEFAULT_SEARCH_S, resolve_threshol
 from .features import FeatureExtractor
 from .forensic import StereoForensicExtractor
 from .refinement import refine_events
-from .cue_rules import (
-    dedupe_overlapping_events,
-    rescue_missed_sponsor_reads,
-    split_events_at_sponsor_phrases,
-    suppress_bumper_reads,
-)
+from .cue_rules import rescue_missed_sponsor_reads, suppress_bumper_reads
 from .single_features import build_windows
 from .speech_cues import attach_speech_cues, marker_times, phrase_times, sponsor_phrase_times
 from .temporal_decoder import decode_windows
@@ -253,7 +248,6 @@ def analyze_single(
             # 赞助商话术补事件（盲测里 16/21 的漏检都带明确开场话术）。
             events = suppress_bumper_reads(events, cfg.transcript_segments)
             anchors = sponsor_phrase_times(cfg.transcript_segments)
-            events = split_events_at_sponsor_phrases(events, anchors, cfg.min_ad_s)
             events = rescue_missed_sponsor_reads(
                 events,
                 windows["times"],
@@ -262,7 +256,6 @@ def analyze_single(
                 cfg.min_ad_s,
                 span_s=cfg.span_s,
             )
-            events = dedupe_overlapping_events(events, cfg.min_ad_s)
     else:
         events = [
             {
