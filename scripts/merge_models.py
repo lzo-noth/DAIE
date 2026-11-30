@@ -40,6 +40,22 @@ def _contract(payload: dict) -> tuple:
     )
 
 
+def _union_identity(payloads: list[dict]) -> dict:
+    """Blind acceptance needs the union of the members' training identity."""
+    merged: dict[str, list[str]] = {}
+    for payload in payloads:
+        identity = payload.get("training_identity") or {}
+        for key, values in identity.items():
+            if not isinstance(values, list):
+                continue
+            bucket = merged.setdefault(key, [])
+            for value in values:
+                text = str(value)
+                if text and text not in bucket:
+                    bucket.append(text)
+    return {key: sorted(values) for key, values in merged.items()}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -84,6 +100,7 @@ def main() -> int:
         "git_commit": first.get("git_commit", ""),
         "trained_at": first.get("trained_at", ""),
         "target_scope": first.get("target_scope") or {},
+        "training_identity": _union_identity(payloads),
         "metrics": {
             "members": [
                 {

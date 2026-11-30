@@ -189,6 +189,18 @@ class EnsembleModelTest(unittest.TestCase):
             self.assertGreater(float(np.max(np.abs(single[0] - single[1]))), 0.1)
             self.assertTrue(np.all(actual > single[0]) and np.all(actual < single[1]))
 
+    def test_ensemble_identity_is_the_union_of_members(self) -> None:
+        from scripts.merge_models import _union_identity
+
+        merged = _union_identity(
+            [
+                {"training_identity": {"audio_ids": ["a", "b"], "feeds": ["f1"]}},
+                {"training_identity": {"audio_ids": ["b", "c"], "feeds": ["f2"]}},
+            ]
+        )
+        self.assertEqual(merged["audio_ids"], ["a", "b", "c"])
+        self.assertEqual(merged["feeds"], ["f1", "f2"])
+
     def test_ensemble_rejects_mismatched_feature_contracts(self) -> None:
         features = context_feature_names(list(WINDOW_FEATURES))
         first = self._payload(self._member(1.0, len(features)), features)
