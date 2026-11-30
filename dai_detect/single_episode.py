@@ -24,7 +24,11 @@ from .decode_config import DEFAULT_MAX_GAP_S, DEFAULT_SEARCH_S, resolve_threshol
 from .features import FeatureExtractor
 from .forensic import StereoForensicExtractor
 from .refinement import refine_events
-from .cue_rules import rescue_missed_sponsor_reads, suppress_bumper_reads
+from .cue_rules import (
+    rescue_missed_sponsor_reads,
+    suppress_bumper_reads,
+    suppress_unanchored_events,
+)
 from .single_features import build_windows
 from .speech_cues import attach_speech_cues, marker_times, phrase_times, sponsor_phrase_times
 from .temporal_decoder import decode_windows
@@ -256,6 +260,9 @@ def analyze_single(
                 cfg.min_ad_s,
                 span_s=cfg.span_s,
             )
+            # 兜底事件天然落在锚点上，这一步只会过滤既无话术、又远离所有
+            # 话术锚点的检出（公告型 feed 里的台标/推广混入）。
+            events = suppress_unanchored_events(events, anchors)
     else:
         events = [
             {

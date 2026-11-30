@@ -4,7 +4,11 @@ import unittest
 
 import numpy as np
 
-from dai_detect.cue_rules import rescue_missed_sponsor_reads, suppress_bumper_reads
+from dai_detect.cue_rules import (
+    rescue_missed_sponsor_reads,
+    suppress_bumper_reads,
+    suppress_unanchored_events,
+)
 from dai_detect.speech_cues import bumper_times, sponsor_phrase_times
 
 
@@ -76,6 +80,28 @@ class RescueRuleTest(unittest.TestCase):
             [], times, probabilities, [30.0], min_ad_s=10.0
         )
         self.assertEqual(events, [])
+
+
+class UnanchoredSuppressionTest(unittest.TestCase):
+    def test_far_event_is_dropped_in_a_feed_that_announces_ads(self) -> None:
+        anchors = [10.0, 200.0, 400.0]
+        events = [_event(500.0, 520.0)]
+        self.assertEqual(suppress_unanchored_events(events, anchors), [])
+
+    def test_event_near_an_announcement_is_kept(self) -> None:
+        anchors = [10.0, 200.0, 400.0]
+        events = [_event(228.0, 250.0)]
+        self.assertEqual(len(suppress_unanchored_events(events, anchors)), 1)
+
+    def test_feed_without_announcements_is_left_alone(self) -> None:
+        events = [_event(500.0, 520.0)]
+        self.assertEqual(len(suppress_unanchored_events(events, [])), 1)
+        self.assertEqual(len(suppress_unanchored_events(events, [10.0, 20.0])), 1)
+
+    def test_event_containing_an_announcement_is_kept(self) -> None:
+        anchors = [10.0, 200.0, 400.0]
+        events = [_event(190.0, 220.0)]
+        self.assertEqual(len(suppress_unanchored_events(events, anchors)), 1)
 
 
 class BumperSuppressionTest(unittest.TestCase):

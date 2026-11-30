@@ -108,6 +108,43 @@ def rescue_missed_sponsor_reads(
     return sorted(events + rescues, key=lambda item: item["start"])
 
 
+def suppress_unanchored_events(
+    events: list[dict],
+    anchors: list[float] | None,
+    min_anchors: int = 3,
+    max_distance_s: float = 40.0,
+) -> list[dict]:
+    """In feeds that announce their ads, drop events nobody announced.
+
+    A feed that reads "this message comes from…" before every commercial makes
+    an unannounced detection at 40 s from the nearest announcement suspicious
+    (blind run 53: WWDTM's show-intro and Amazon-music promo). Feeds without
+    announcements at all (host-read shows) are left untouched, because there the
+    wording signal simply does not exist.
+    """
+    if not events or not anchors or len(anchors) < min_anchors:
+        return events
+    ordered = np.asarray(sorted(float(value) for value in anchors), dtype=np.float64)
+    kept: list[dict] = []
+    for event in events:
+        start = float(event["start"])
+        end = float(event["end"])
+        low = int(np.searchsorted(ordered, start - 1.0, side="left"))
+        high = int(np.searchsorted(ordered, end + 1.0, side="right"))
+        if high > low:
+            kept.append(event)
+            continue
+        index = int(np.searchsorted(ordered, start))
+        candidates = []
+        if index > 0:
+            candidates.append(abs(ordered[index - 1] - start))
+        if index < len(ordered):
+            candidates.append(abs(ordered[index] - start))
+        if candidates and min(candidates) <= max_distance_s:
+            kept.append(event)
+    return kept
+
+
 def suppress_bumper_reads(events: list[dict], segments: list[dict] | None) -> list[dict]:
     """Drop events that start on a bumper/show-furniture line without sponsor cues."""
     if not events or not segments:
