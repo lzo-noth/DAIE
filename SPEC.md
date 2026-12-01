@@ -20,7 +20,7 @@
 
 ## 2. 非目标
 
-- 不检测主播口播（host-read）广告：它与正文同源，按当前产品目标排除。
+- 不以主播口播（host-read）广告为检测目标：它与正文同源，按当前产品目标排除。若仍被检出，计入 `separate_predictions`，既不算命中也不算误报。
 - 不检测 App 内插入（如 Spotify SAI）：这些广告不在 RSS/下载文件里。
 - 不做实时跳过，仅做离线分析。
 - 不追求识别广告主品牌；只判断“这一段是否是第三方预录广告插入”。
@@ -61,12 +61,13 @@
 
 - 帧级：响度、频谱平坦度、频谱通量、MFCC、频谱熵、95% 滚降频率、高频能量占比、高频底噪、立体声 L/R 相关、Side/Mid 能量比、削波比例、相位跳变、16 个对数频带能量。
 - 窗口级：上述统计量的均值/标准差/低分位、相对全集基线的偏移（响度、音乐性、高频、相关、宽度、噪声底、频带轮廓距离）、相邻窗口差分、MFCC 偏移。
-- 上下文级：同一时间点的 2 s 与 4 s 窗口统计，用于判断持续制作风格差异，而不是只看 1 s 局部变化。
+- 上下文级：同一时间点的 ±4 s / ±12 s / ±30 s 滚动均值，用于判断持续制作风格差异，而不是只看 1 s 局部变化。
+- 内容线索级：词级时间派生的 5 维特征（当前窗口内的赞助商标记、附近标记密度、距上/下一个标记的秒数、附近优惠码词数）。它只描述措辞，不替代声学判断。
 - 明确不以“有音乐/音量变大/换说话人”单独判定广告，这些只是特征。
 
 ### 3.3 学习模型（第一阶段为纯 NumPy）
 
-- 广告分类器：标准化 + 逻辑回归（`models/ad_segment_model.json`），特征名与顺序写入模型文件，运行时按名对齐。
+- 广告分类器：标准化 + MLP（64×32，sklearn 离线训练、导出为 NumPy 权重），输入为 368 维“窗口特征 + 上下文均值 + 内容线索”；模型文件记录特征名与顺序，运行时按名对齐。无 sklearn 依赖，前向纯 NumPy。
 - 边界模型：onset 与 offset 两个独立逻辑回归头，特征同时包含绝对变化量和带方向的有符号变化量（`models/boundary_model.json`）；旧版单头模型仍可加载。
 - 边界精修：用 onset 头搜开始、offset 头搜结束；先对约 0.2 s 的取证分数做平滑以覆盖淡入淡出，再在 ±0.35 s 内回到原始峰值；内部变化强度显著高于两端时拒绝这组边界。
 - 时间解码：滑动中值/均值平滑后做滞回状态机，合并短间隙、过滤过短事件、拆分超长事件。
@@ -105,6 +106,41 @@
 - 边界评估使用同一折的 onset/offset 边界头对留出集精修，并分别报告两个头的帧级 P/R/AUC 与事件边界误差 P95，而不是只看启发式变化分数。
 - 音频增强：多次 MP3/AAC 重编码、响度归一化、混响与底噪叠加、音乐床混合、交叉淡入淡出、不同拼接边界类型。
 - 训练脚本输出模型 JSON 与分组交叉验证指标；不把 LLM 标签当人工真值。
+
+### 3.5 事件粒度
+
+一个事件 = **一条赞助商创意（sponsor creative）**，不是整个广告位。同一个广告位里连读多家赞助商时必须输出多条事件，标注、训练、解码与评测共用这一粒度（`event_granularity=sponsor_creative`）。切分依据优先级：赞助商开场话术（`this message comes from…`）> 边界模型给出的强内部变化点；没有强证据时不切分，宁可留一条偏长的事件。
+
+评测口径与粒度一致：
+
+- 只评 `ad_production_style=produced` 的广告（`--target-scope produced`）；主播口播（`host_read`）的检出单独计入 `separate_predictions`，**不计入误报分母**；制作风格未知（`unknown`）的区间作为 `ignored` 屏蔽，既不进 TP 也不进 FP。
+- 事件匹配为 IoU ≥ 0.3 的最大基数二分图匹配，并在最大基数下最大化总 IoU。
+- 时长 < 10 s 的真值不计入召回分母（与解码 `min_ad_s` 同源）。
+
+### 3.6 内容规则层（推理期、确定性）
+
+窗口概率只描述声学证据。盲测归因显示，漏检与误报大量来自「文本证据与声学证据不同步」：广告明说“this message comes from…”，但声学分数低于进入阈值；而台标、节目预告、台内自我推广在声学上很像广告。因此在 decode → refine 之后、输出时间轴之前，按固定顺序执行五条确定性规则。它们只读**本集音频的转写**，不读标签、不联网，也不改变模型：
+
+| 顺序 | 规则 | 触发条件 |
+| --- | --- | --- |
+| 1 | 台标抑制 `suppress_bumper_reads` | 事件起点 ±(1.5 s / 6 s) 内出现 `we'll be back` / `from npr and` / `you're listening to` / `here's your host` / `coming up next` / `this is npr`，且事件内部没有任何赞助商话术时丢弃 |
+| 2 | 话术兜底 `rescue_missed_sponsor_reads` | 未被任何事件覆盖的赞助商锚点（`this message comes from` / `sponsored by` / `brought to you by` / `supported by` / `our sponsors` / `support for`），其后 30 s 内平滑概率峰值 ≥ 0.35，且延伸后 ≥ `min_ad_s` 时补一条事件 |
+| 3 | 无锚点抑制 `suppress_unanchored_events` | 整集赞助商锚点 ≥ 3 个时，丢弃与最近锚点距离 > 40 s 的检出（公告型节目里的台标、推广混入） |
+| 4 | 重复文案兜底 `repeated_phrase_times` + 兜底 | 锚点数为 1–2 的集：同集内重复 ≥ 3 次、间隔 ≥ 120 s 的 10 词段落作锚点，证据门槛提高到 0.45 |
+| 5 | 商业措辞门槛 `suppress_uncommercial_events` | 整集没有任何赞助商话术时，只保留文本含商业域名（`.com/.net/.co/.io/.fm/.tv`）或优惠码/价格类词的检出 |
+
+设计约束：
+
+- 规则只在存在词级转写时生效；模型声明需要内容线索而运行时没有转写时仍然拒绝评分，不静默降级。
+- 每条规则都有独立的单元测试；规则顺序不可随意调整（台标抑制要在兜底之前，避免台标被重新补回）。
+- 规则的效果必须用独立盲测验证，不能只依据离线重放：离线重放只能覆盖纯文本规则，概率相关的兜底要等真实解码结果。
+
+### 3.7 模型集成
+
+模型文件可以是 `kind=ensemble`：`members` 内嵌多个同口径窗口分类器，运行时输出成员概率的均值。成员必须满足同一特征名列表、`feature_schema`、`input_schema`、`context_spans`、`speech_cues` 与 `data_version`，否则拒绝加载。`scripts/merge_models.py` 负责合并与校验，并把成员 `training_identity` 的 `audio_ids`/`source_sha256`/`feeds` 取并集写入集成文件——盲测的“音频未参与训练”检查依赖该字段。
+
+为什么需要集成：同数据、同超参、同 `random_state` 的两次重训权重逐位一致（可复现），但特征只要出现 ~2e-6 的偏移（不同音频快照/解码环境），MLP 就会落到另一条轨迹，独立盲测的事件 F1 可摆动约 0.07。单轮训练的盲测差异因此**不能**当作模型改进的证据；集成本身也不能保证超过最强成员，它的价值是把部署结果从“一次抽样”变成“多次抽样的均值”。
+
 
 ## 4. 输出格式
 
@@ -192,6 +228,40 @@ DAI 会在同一 URL 背后按请求替换广告，因此 URL、文件名、RSS 
 - 共享片头/片尾、节目自宣和章节音乐可能产生误报，需由训练数据学习区分。
 - 平台/地区定向会改变广告内容；评测集的采集地区必须与使用场景一致。
 
+## 6.5 当前基线（诊断性，非验收）
+
+以下是开发期 holdout 上最近一次完整盲测（artifact `dai-release-blind-56`，代码 `0a00960`）的实测值，用于回归对照，**不是**验收结论：该批真值 `labels_source` 非 `human`（`agent_transcript_review` / 未复核），模型也未启用 `--require-calibrated-models`，因此 `performance_targets_met=false`。
+
+| 项 | 值 |
+| --- | --- |
+| 规模 | 11 集 / 4 个未见 feed / 64 条 produced 真值 |
+| 事件 TP / FP / FN | 54 / 7 / 10 |
+| Precision / Recall / F1 | 0.885 / 0.844 / 0.864 |
+| 每小时误报 | 0.70 |
+| 边界误差 P50 / P95 | 0.92 s / 14.4 s |
+| 屏蔽（unknown）预测 | 9 |
+| host_read 单独计数 | 15 |
+| 模型 | `kind=ensemble`，成员为 run 46（11-25 重训）与 run 42（11-18）的分类器 |
+
+演进（同一批真值、同一解码配置，仅逐项叠加改动）：
+
+| 阶段 | 关键改动 | F1 |
+| --- | --- | --- |
+| 初始 | logistic + 窗口特征 | 0.098 |
+| MLP + 上下文 | 92 维 → 368 维 | 0.375 |
+| host_read 屏蔽 | 主播口播不进监督 | 0.492 |
+| unknown 屏蔽修正 | 屏蔽区间不进误报分母 | 0.513 |
+| 赞助商短语切分 | 广告位切成创意 | 0.653 |
+| host_read 单独计数 | 口播检出不算误报 | 0.718 |
+| 端点固定 | 短语切出的端点不再让声学峰改动 | 0.721 |
+| 模型集成 | 两份权重做概率平均 | 0.677（介于两成员之间） |
+| 话术规则（台标抑制 + 话术兜底） | 3.6 规则 1–2 | 0.773 |
+| 无锚点抑制 | 规则 3 | 0.785 |
+| 重复文案兜底 | 规则 4 | 0.812 |
+| 商业措辞门槛 | 规则 5 | 0.864 |
+
+复现方式：`release-train-blind` 工作流，`annotation_run_id=42750364662`、`classifier=mlp`、`context=1`、`host_read=ignore`、`target_scope=produced`、`allow_weak_blind_labels=true`、`require_calibrated_models=false`、`models_run_id=45663886508,45193940806`（逗号分隔多个 run 时会合并为 ensemble）。
+
 ## 7. 代码地图
 
 | 文件 | 职责 |
@@ -200,14 +270,18 @@ DAI 会在同一 URL 背后按请求替换广告，因此 URL、文件名、RSS 
 | `dai_detect/features.py` | 16 kHz 帧级声学特征 |
 | `dai_detect/forensic.py` | 48 kHz 立体声取证帧 |
 | `dai_detect/single_features.py` | 多尺度窗口特征与训练样本构造 |
-| `dai_detect/ad_classifier.py` | 窗口广告概率模型 |
+| `dai_detect/ad_classifier.py` | 窗口广告概率模型（含 `kind=ensemble` 的概率平均） |
+| `dai_detect/mlp_model.py` | MLP 训练/导出/前向（纯 NumPy） |
+| `dai_detect/speech_cues.py` | 词级时间 → 内容线索；赞助商话术、台标语、重复段落锚点 |
+| `dai_detect/cue_rules.py` | 推理期五条文本规则（3.6） |
 | `dai_detect/boundary_model.py` | 帧级边界变化特征与模型 |
 | `dai_detect/temporal_decoder.py` | 时序解码 |
 | `dai_detect/refinement.py` | 边界精修 |
 | `dai_detect/decode_config.py` | 训练评估与推理共用的 enter/exit 阈值 |
-| `dai_detect/single_episode.py` | 单音频端到端检测 |
+| `dai_detect/single_episode.py` | 单音频端到端检测（解码 → 规则 → 时间轴） |
 | `dai_detect/evaluation.py` | 事件级最大匹配指标 |
 | `scripts/train_single_episode.py` | 训练广告/边界模型 |
+| `scripts/merge_models.py` | 合并多个分类器为 ensemble 模型 |
 | `scripts/blind_test.py` | 盲测与真值评估 |
 | `scripts/snapshot_audio.py` | 按字节归档音频快照，产出身份清单 |
 | `models/*.json` | 运行时模型 |
