@@ -123,7 +123,7 @@
 
 | 顺序 | 规则 | 触发条件 |
 | --- | --- | --- |
-| 1 | 台标抑制 `suppress_bumper_reads` | 事件起点 ±(1.5 s / 6 s) 内出现 `we'll be back` / `from npr and` / `you're listening to` / `here's your host` / `coming up next` / `this is npr`，且事件内部没有任何赞助商话术时丢弃 |
+| 1 | 台标抑制 `suppress_bumper_reads` | 事件起点 −3 s / +6 s 内出现 `we'll be back` / `from npr and` / `you're listening to` / `here's your host` / `coming up next` / `this is npr` / `sponsor free` / `listen to wait` / `npr plus`，且事件内部没有任何赞助商话术时丢弃 |
 | 2 | 话术兜底 `rescue_missed_sponsor_reads` | 未被任何事件覆盖的赞助商锚点（`this message comes from` / `sponsored by` / `brought to you by` / `supported by` / `our sponsors` / `support for`），其后 30 s 内平滑概率峰值 ≥ 0.35，且延伸后 ≥ `min_ad_s` 时补一条事件 |
 | 3 | 无锚点抑制 `suppress_unanchored_events` | 整集赞助商锚点 ≥ 3 个时，丢弃与最近锚点距离 > 40 s 的检出（公告型节目里的台标、推广混入） |
 | 4 | 重复文案兜底 `repeated_phrase_times` + 兜底 | 锚点数为 1–2 的集：同集内重复 ≥ 3 次、间隔 ≥ 120 s 的 10 词段落作锚点，证据门槛提高到 0.45 |

@@ -237,6 +237,10 @@ _BUMPER_PHRASES: tuple[tuple[str, ...], ...] = (
     ("coming", "up", "next"),
     ("stay", "with", "us"),
     ("this", "is", "npr"),
+    # 台内推广（赞助商免除版、NPR Plus、节目收听引导）同样不是第三方广告。
+    ("sponsor", "free"),
+    ("listen", "to", "wait"),
+    ("npr", "plus"),
 )
 
 

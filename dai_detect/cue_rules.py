@@ -26,7 +26,9 @@ RESCUE_FLOOR = 0.35
 RESCUE_EXIT = 0.30
 RESCUE_LOOKAHEAD_S = 30.0
 # 抑制前要求事件内部没有任何赞助商话术；台标事件里通常也不会出现。
-BUMPER_LEAD_S = 1.5
+# 台标常在一句话之前就开始（"From NPR and WBEZ…" 播到一半解码才起事件），
+# 前瞻只有 1.5 s 时会漏掉，放宽到 3 s。
+BUMPER_LEAD_S = 3.0
 BUMPER_TRAIL_S = 6.0
 
 # 商业措辞：第三方广告几乎总会给域名、优惠码或价格；节目自己的推广常用 .org。

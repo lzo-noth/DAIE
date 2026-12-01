@@ -50,6 +50,14 @@ class SponsorPhraseTest(unittest.TestCase):
         )
         self.assertEqual(len(bumper_times(segments)), 2)
 
+    def test_show_promos_count_as_bumpers(self) -> None:
+        sponsor_free = _segments(
+            (10.0, 16.0, "Listen to Wait Wait Don't Tell Me, sponsor free with Amazon Music.")
+        )
+        self.assertGreaterEqual(len(bumper_times(sponsor_free)), 1)
+        npr_plus = _segments((40.0, 46.0, "Get NPR Plus at plus dot npr dot org."))
+        self.assertEqual(len(bumper_times(npr_plus)), 1)
+
 
 class RescueRuleTest(unittest.TestCase):
     def _sequence(self, peak_at: float, length_s: float = 60.0, hop: float = 0.5):
@@ -180,6 +188,12 @@ class BumperSuppressionTest(unittest.TestCase):
         events = [_event(100.0, 130.0)]
         kept = suppress_bumper_reads(events, segments)
         self.assertEqual(len(kept), 1)
+
+    def test_event_starting_just_after_a_bumper_is_dropped(self) -> None:
+        # 台标一句话还没播完，解码器就已经起事件；3 s 的前瞻要能覆盖。
+        segments = _segments((96.0, 104.0, "From NPR and WBEZ Chicago, this is the news quiz."))
+        events = [_event(99.0, 125.0)]
+        self.assertEqual(suppress_bumper_reads(events, segments), [])
 
     def test_event_far_from_any_bumper_is_kept(self) -> None:
         segments = _segments((10.0, 14.0, "We'll be back in a minute."))
