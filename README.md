@@ -40,7 +40,7 @@
 
 ### 当前基线（诊断性，非验收）
 
-最近一次完整盲测（11 集 / 4 个未见 feed / 64 条真值，artifact `dai-release-blind-56`）：事件 **P 0.885 / R 0.844 / F1 0.864**，每小时误报 0.70，边界误差 P50 0.92 s、P95 14.4 s。该批真值未经听审、模型未启用严格校准门禁，因此只是回归基线，`performance_targets_met=false`。
+最近一次完整盲测（11 集 / 4 个未见 feed / 64 条真值，artifact `dai-release-blind-57`）：事件 **P 0.915 / R 0.844 / F1 0.878**，每小时误报 0.50，边界误差 P50 0.92 s、P95 14.4 s。该批真值未经听审、模型未启用严格校准门禁，因此只是回归基线，`performance_targets_met=false`。
 
 复现：`release-train-blind` 工作流，`models_run_id=45663886508,45193940806`（逗号分隔的多个 run 会下载各自模型并合并成 ensemble），其余参数见 SPEC 6.5。
 

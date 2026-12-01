@@ -230,14 +230,14 @@ DAI 会在同一 URL 背后按请求替换广告，因此 URL、文件名、RSS 
 
 ## 6.5 当前基线（诊断性，非验收）
 
-以下是开发期 holdout 上最近一次完整盲测（artifact `dai-release-blind-56`，代码 `0a00960`）的实测值，用于回归对照，**不是**验收结论：该批真值 `labels_source` 非 `human`（`agent_transcript_review` / 未复核），模型也未启用 `--require-calibrated-models`，因此 `performance_targets_met=false`。
+以下是开发期 holdout 上最近一次完整盲测（artifact `dai-release-blind-57`，代码 `ca6f7d9`）的实测值，用于回归对照，**不是**验收结论：该批真值 `labels_source` 非 `human`（`agent_transcript_review` / 未复核），模型也未启用 `--require-calibrated-models`，因此 `performance_targets_met=false`。
 
 | 项 | 值 |
 | --- | --- |
 | 规模 | 11 集 / 4 个未见 feed / 64 条 produced 真值 |
-| 事件 TP / FP / FN | 54 / 7 / 10 |
-| Precision / Recall / F1 | 0.885 / 0.844 / 0.864 |
-| 每小时误报 | 0.70 |
+| 事件 TP / FP / FN | 54 / 5 / 10 |
+| Precision / Recall / F1 | 0.915 / 0.844 / 0.878 |
+| 每小时误报 | 0.50 |
 | 边界误差 P50 / P95 | 0.92 s / 14.4 s |
 | 屏蔽（unknown）预测 | 9 |
 | host_read 单独计数 | 15 |
@@ -259,6 +259,7 @@ DAI 会在同一 URL 背后按请求替换广告，因此 URL、文件名、RSS 
 | 无锚点抑制 | 规则 3 | 0.785 |
 | 重复文案兜底 | 规则 4 | 0.812 |
 | 商业措辞门槛 | 规则 5 | 0.864 |
+| 台标窗口放宽 + 台内推广词 | 规则 1 扩表 | 0.878 |
 
 复现方式：`release-train-blind` 工作流，`annotation_run_id=42750364662`、`classifier=mlp`、`context=1`、`host_read=ignore`、`target_scope=produced`、`allow_weak_blind_labels=true`、`require_calibrated_models=false`、`models_run_id=45663886508,45193940806`（逗号分隔多个 run 时会合并为 ensemble）。
 
