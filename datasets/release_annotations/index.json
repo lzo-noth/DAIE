@@ -1,6 +1,6 @@
 {
-  "published_at": "2026-11-10T04:14:50+00:00",
-  "run_id": "42750364662",
+  "published_at": "2026-12-01T17:50:51+00:00",
+  "run_id": "46702340131",
   "llm_model": "",
   "labels_sources": [
     "human"
@@ -8,7 +8,7 @@
   "files": {
     "annotations.jsonl": {
       "rows": 90,
-      "sha256": "0ab74203b8be495822f448e23de445c0ed6556b837f4493e7ca944b733b4f26a"
+      "sha256": "f531e8d19fa06477aba939055609a329878afc1b5fd56b8439b12051d5d07348"
     },
     "transcripts.jsonl": {
       "rows": 90,
@@ -17,10 +17,10 @@
   },
   "episodes": 90,
   "feeds": 34,
-  "ads": 191,
+  "ads": 425,
   "holdout": {
     "published": false,
-    "episodes": 11,
+    "episodes": 17,
     "location": "actions_artifact",
     "note": "盲测标签不进入公开仓库，避免评测集被逐步适配"
   },
