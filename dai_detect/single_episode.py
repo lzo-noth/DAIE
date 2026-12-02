@@ -29,6 +29,7 @@ from .cue_rules import (
     suppress_bumper_reads,
     suppress_uncommercial_events,
     suppress_unanchored_events,
+    trim_event_tails,
 )
 from .single_features import build_windows
 from .speech_cues import (
@@ -286,6 +287,9 @@ def analyze_single(
             # 完全不宣告赞助商的节目（The Moth）里，故事段落和台内推广都没有
             # 商业措辞；只有带域名/优惠码/价格的检出才算第三方广告。
             events = suppress_uncommercial_events(events, cfg.transcript_segments, anchors)
+            # 所有规则都可能留下“广告播完了还在继续”的尾巴；最后统一收紧，
+            # 否则一条 21 s 创意会被拉成 45–70 s，IoU 刚好掉到匹配阈值以下。
+            events = trim_event_tails(events, cfg.transcript_segments, anchors, cfg.min_ad_s)
     else:
         events = [
             {

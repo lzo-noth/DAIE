@@ -231,3 +231,64 @@ def suppress_bumper_reads(events: list[dict], segments: list[dict] | None) -> li
             continue
         kept.append(event)
     return kept
+
+
+def trim_event_tails(
+    events: list[dict],
+    segments: list[dict] | None,
+    anchors: list[float] | None = None,
+    min_ad_s: float = 10.0,
+    blank_gap_s: float = 8.0,
+) -> list[dict]:
+    """Shrink the non-ad tail that the decoder swallowed into an event.
+
+    盲测 58 的长尾误报是同一个形态：广告位播完后，解码继续把节目开场
+    （"From NPR and WBEZ Chicago, this is…"）或整段片头音乐并进事件。起点
+    通常准到 1 s 内，终点却系统性偏后 10–25 s，把一条 21 s 的赞助创意拉成
+    45–70 s，IoU 刚好掉到 0.3 阈值以下。这里只用转写证据收回终点：
+    事件内部的台标起点，以及尾部连续的空白（无任何转写覆盖）。
+    只在收缩后仍满足 ``min_ad_s`` 时生效，避免把事件削成碎片。
+    """
+    if not events or not segments:
+        return events
+    bumpers = [float(value) for value in bumper_times(segments)]
+    if anchors is None:
+        anchors = sponsor_phrase_times(segments)
+    anchors = [float(value) for value in anchors]
+    trimmed: list[dict] = []
+    for event in events:
+        start = float(event.get("start", event.get("start_s", 0.0)))
+        end = float(event.get("end", event.get("end_s", 0.0)))
+        new_end = end
+        for bumper in bumpers:
+            if not (start + min_ad_s <= bumper < new_end):
+                continue
+            # 台标之后若还有赞助话术，说明事件真的跨过了台标（连播广告位），不截。
+            if any(bumper - 1.0 <= anchor <= new_end for anchor in anchors):
+                continue
+            new_end = min(new_end, bumper)
+            break
+        # 尾部空白：从事件起点向后累积转写覆盖，留 2 s 容差容忍句间停顿。
+        covered = start
+        for segment in segments:
+            seg_start = float(segment.get("start_s") or 0.0)
+            seg_end = float(segment.get("end_s") or 0.0)
+            if seg_end <= start or seg_start >= new_end:
+                continue
+            if seg_start <= covered + 2.0:
+                covered = max(covered, seg_end)
+        if new_end - covered > blank_gap_s and covered - start >= min_ad_s:
+            new_end = covered
+        if new_end < end and new_end - start >= min_ad_s:
+            trimmed.append(
+                {
+                    **event,
+                    "end": round(new_end, 2),
+                    "end_s": round(new_end, 2),
+                    "duration_s": round(new_end - start, 2),
+                }
+            )
+        else:
+            trimmed.append(event)
+    return trimmed
+

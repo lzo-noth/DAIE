@@ -9,6 +9,7 @@ from dai_detect.cue_rules import (
     suppress_bumper_reads,
     suppress_uncommercial_events,
     suppress_unanchored_events,
+    trim_event_tails,
 )
 from dai_detect.speech_cues import (
     bumper_times,
@@ -199,6 +200,41 @@ class BumperSuppressionTest(unittest.TestCase):
         segments = _segments((10.0, 14.0, "We'll be back in a minute."))
         events = [_event(100.0, 130.0)]
         self.assertEqual(len(suppress_bumper_reads(events, segments)), 1)
+
+
+class TailTrimTest(unittest.TestCase):
+    def test_event_is_cut_at_an_internal_bumper(self) -> None:
+        segments = _segments(
+            (760.0, 781.5, "This message comes from WISE, the smart way to manage your money."),
+            (781.5, 803.0, "Support comes from our lead sponsor, Viking."),
+            (803.0, 813.0, "From NPR and WBEZ Chicago, this is Wait, Wait, Don't Tell Me."),
+        )
+        events = [_event(758.2, 830.7)]
+        trimmed = trim_event_tails(events, segments, [760.5, 782.0])
+        self.assertEqual(len(trimmed), 1)
+        self.assertAlmostEqual(trimmed[0]["end_s"], 803.0, delta=1.0)
+
+    def test_blank_tail_is_removed(self) -> None:
+        segments = _segments((818.3, 839.2, "Try it now on Carvana.com."))
+        events = [_event(818.3, 866.1)]
+        trimmed = trim_event_tails(events, segments, [826.5])
+        self.assertAlmostEqual(trimmed[0]["end_s"], 839.2, delta=0.1)
+
+    def test_bumper_with_a_later_sponsor_anchor_is_kept(self) -> None:
+        # 连播广告位可以跨台标：台标之后还有赞助话术时不截断。
+        segments = _segments(
+            (800.0, 806.0, "We'll be back in a minute."),
+            (820.0, 824.0, "This message comes from Squarespace."),
+        )
+        events = [_event(760.0, 850.0)]
+        trimmed = trim_event_tails(events, segments, [820.0])
+        self.assertAlmostEqual(trimmed[0]["end_s"], 850.0, delta=0.1)
+
+    def test_bumper_too_close_to_start_is_ignored(self) -> None:
+        segments = _segments((100.0, 106.0, "From NPR and WBEZ Chicago, this is the news quiz."))
+        events = [_event(100.0, 118.0)]
+        trimmed = trim_event_tails(events, segments, [])
+        self.assertAlmostEqual(trimmed[0]["end_s"], 118.0, delta=0.1)
 
 
 if __name__ == "__main__":
