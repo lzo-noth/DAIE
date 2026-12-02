@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from dai_detect.ad_events import split_ad_events, split_annotation_row
+from scripts.split_ad_events import _sync_ground_truth
 
 
 def _ad(style: str = "produced", start: float = 0.0, end: float = 60.0) -> dict:
@@ -101,6 +105,99 @@ class SplitAdEventsTest(unittest.TestCase):
             row, {"segments": segments, "results": results}
         )
         self.assertEqual((before, after), (1, 2))
+
+
+class SyncGroundTruthTest(unittest.TestCase):
+    def _write(self, path: Path, rows: list[dict]) -> None:
+        path.write_text(
+            "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows),
+            encoding="utf-8",
+        )
+
+    def test_empty_annotation_falls_back_to_transcript(self) -> None:
+        """resume 复用旧行会让标注文件丢风格标签：真值必须回落到转写重建。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "blind_gt").mkdir()
+            segments, results = _segments(
+                [(0.0, 20.0), (20.0, 40.0)], ["Alpha", "Beta"], [True, True]
+            )
+            self._write(
+                data / "blind_generated.jsonl",
+                [
+                    {
+                        "feed": "F",
+                        "episode": "E",
+                        "source_sha256": "sha1",
+                        "ground_truth": str(data / "blind_gt" / "F_E.json"),
+                    }
+                ],
+            )
+            self._write(
+                data / "blind_annotations.jsonl",
+                [{"feed": "F", "episode": "E", "source_sha256": "sha1", "ads": []}],
+            )
+            self._write(
+                data / "blind_transcripts.jsonl",
+                [
+                    {
+                        "feed": "F",
+                        "episode": "E",
+                        "source_sha256": "sha1",
+                        "segments": segments,
+                        "results": results,
+                        "ads": [_ad(style="host_read", end=40.0)],
+                    }
+                ],
+            )
+            (data / "blind_gt" / "F_E.json").write_text(
+                json.dumps({"source_sha256": "sha1", "ads": []}), encoding="utf-8"
+            )
+
+            stats = _sync_ground_truth(data, 5.0)
+
+            payload = json.loads((data / "blind_gt" / "F_E.json").read_text(encoding="utf-8"))
+            self.assertEqual(stats["repaired"], 1)
+            self.assertEqual(
+                [ad["ad_production_style"] for ad in payload["ads"]],
+                ["host_read", "host_read"],
+            )
+
+    def test_existing_annotation_is_not_overwritten(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "blind_gt").mkdir()
+            self._write(
+                data / "blind_generated.jsonl",
+                [
+                    {
+                        "feed": "F",
+                        "episode": "E",
+                        "source_sha256": "sha1",
+                        "ground_truth": str(data / "blind_gt" / "F_E.json"),
+                    }
+                ],
+            )
+            self._write(
+                data / "blind_annotations.jsonl",
+                [
+                    {
+                        "feed": "F",
+                        "episode": "E",
+                        "source_sha256": "sha1",
+                        "ads": [{"start_s": 1.0, "end_s": 11.0, "ad_production_style": "produced"}],
+                    }
+                ],
+            )
+            (data / "blind_gt" / "F_E.json").write_text(
+                json.dumps({"source_sha256": "sha1", "ads": []}), encoding="utf-8"
+            )
+
+            stats = _sync_ground_truth(data, 5.0)
+
+            payload = json.loads((data / "blind_gt" / "F_E.json").read_text(encoding="utf-8"))
+            self.assertEqual(stats["repaired"], 0)
+            self.assertEqual(payload["ads"][0]["ad_production_style"], "produced")
 
 
 if __name__ == "__main__":

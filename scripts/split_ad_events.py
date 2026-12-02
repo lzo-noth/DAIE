@@ -81,11 +81,17 @@ def _sync_ground_truth(data_dir: Path, min_duration_s: float) -> dict:
     if not generated or not annotations:
         return {"ground_truth": "skipped"}
     by_sha, by_pair = _index(annotations)
+    # 转写文件每轮都会重写，而 merge_ad_segments(with_style=True) 会在其中保留
+    # produced/host_read；标注文件在 resume 时会复用上一轮的旧行，如果那行是
+    # 风格判定加入之前的空 ads，直接同步就会让 host_read 永远进不了真值。
+    transcripts = _load_jsonl(data_dir / "blind_transcripts.jsonl")
+    t_sha, t_pair = _index(transcripts)
     updated = 0
+    repaired = 0
     for item in generated:
-        row = by_sha.get(str(item.get("source_sha256") or "")) or by_pair.get(
-            (str(item.get("feed") or ""), str(item.get("episode") or ""))
-        )
+        sha = str(item.get("source_sha256") or "")
+        pair = (str(item.get("feed") or ""), str(item.get("episode") or ""))
+        row = by_sha.get(sha) or by_pair.get(pair)
         if row is None:
             continue
         target = data_dir / "blind_gt" / Path(str(item.get("ground_truth") or "")).name
@@ -94,13 +100,25 @@ def _sync_ground_truth(data_dir: Path, min_duration_s: float) -> dict:
         payload = json.loads(target.read_text(encoding="utf-8"))
         if str(payload.get("source_sha256") or "") != str(row.get("source_sha256") or ""):
             continue
-        payload["ads"] = row.get("ads") or []
+        ads = row.get("ads") or []
+        if not ads:
+            transcript = t_sha.get(sha) or t_pair.get(pair)
+            if transcript and transcript.get("ads"):
+                seeded = {**row, "ads": list(transcript.get("ads") or [])}
+                patched, _, _ = split_annotation_row(seeded, transcript, min_duration_s)
+                ads = patched.get("ads") or []
+                repaired += 1
+        payload["ads"] = ads
         payload["event_granularity"] = "sponsor_creative"
         target.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         updated += 1
-    return {"ground_truth": str(data_dir / "blind_gt"), "episodes": updated}
+    return {
+        "ground_truth": str(data_dir / "blind_gt"),
+        "episodes": updated,
+        "repaired": repaired,
+    }
 
 
 def main() -> int:
