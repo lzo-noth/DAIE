@@ -266,7 +266,7 @@ DAI 会在同一 URL 背后按请求替换广告，因此 URL、文件名、RSS 
 | 盲测集扩到 17 集 / 8 feed | 抽样误差校正 | 0.864（真实基线） |
 | 尾部收缩 | 规则 6：台标起点 / 尾部空白 | 0.896 |
 
-已否决的改动（勿重复尝试）：解码阈值扫描（概率饱和，无变化）；按话术把广告位切细（+1 TP 但 +2 FP，F1 下降）；尾部接管 + 去重组合（0.773 → 0.760）。
+已否决的改动（勿重复尝试）：解码阈值扫描（概率饱和，无变化）；退出阈值放宽到 0.40（TP 56→57，但 FP 3→7、P .949→.892、F1 .896→.886，WWDTM 新增 3 个误报）；按话术把广告位切细（+1 TP 但 +2 FP，F1 下降）；「锚点落在外事件尾部」兜底（13 个触发点仅 1 个命中真值，收紧后收益 +0.01 F1，落在单轮噪声内）；尾部接管 + 去重组合（0.773 → 0.760）。
 
 复现方式：`release-train-blind` 工作流，`annotation_run_id=46702340131`、`classifier=mlp`、`context=1`、`host_read=ignore`、`target_scope=produced`、`allow_weak_blind_labels=true`、`require_calibrated_models=false`、`models_run_id=45663886508,45193940806`（逗号分隔多个 run 时会合并为 ensemble）、`enter_threshold=0.75`、`exit_threshold=0.6`。
 
