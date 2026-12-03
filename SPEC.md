@@ -119,7 +119,7 @@
 
 ### 3.6 内容规则层（推理期、确定性）
 
-窗口概率只描述声学证据。盲测归因显示，漏检与误报大量来自「文本证据与声学证据不同步」：广告明说“this message comes from…”，但声学分数低于进入阈值；而台标、节目预告、台内自我推广在声学上很像广告。因此在 decode → refine 之后、输出时间轴之前，按固定顺序执行五条确定性规则。它们只读**本集音频的转写**，不读标签、不联网，也不改变模型：
+窗口概率只描述声学证据。盲测归因显示，漏检与误报大量来自「文本证据与声学证据不同步」：广告明说“this message comes from…”，但声学分数低于进入阈值；而台标、节目预告、台内自我推广在声学上很像广告。因此在 decode → refine 之后、输出时间轴之前，按固定顺序执行六条确定性规则。它们只读**本集音频的转写**，不读标签、不联网，也不改变模型：
 
 | 顺序 | 规则 | 触发条件 |
 | --- | --- | --- |
@@ -128,6 +128,7 @@
 | 3 | 无锚点抑制 `suppress_unanchored_events` | 整集赞助商锚点 ≥ 3 个时，丢弃与最近锚点距离 > 40 s 的检出（公告型节目里的台标、推广混入） |
 | 4 | 重复文案兜底 `repeated_phrase_times` + 兜底 | 锚点数为 1–2 的集：同集内重复 ≥ 3 次、间隔 ≥ 120 s 的 10 词段落作锚点，证据门槛提高到 0.45 |
 | 5 | 商业措辞门槛 `suppress_uncommercial_events` | 整集没有任何赞助商话术时，只保留文本含商业域名（`.com/.net/.co/.io/.fm/.tv`）或优惠码/价格类词的检出 |
+| 6 | 尾部收缩 `trim_event_tails` | 事件内部有台标起点且其后无反赞助话术，或事件末尾存在 > 8 s 的无转写空白时，把终点收回到该处；收缩后仍须 ≥ `min_ad_s` |
 
 设计约束：
 
@@ -230,18 +231,20 @@ DAI 会在同一 URL 背后按请求替换广告，因此 URL、文件名、RSS 
 
 ## 6.5 当前基线（诊断性，非验收）
 
-以下是开发期 holdout 上最近一次完整盲测（artifact `dai-release-blind-57`，代码 `ca6f7d9`）的实测值，用于回归对照，**不是**验收结论：该批真值 `labels_source` 非 `human`（`agent_transcript_review` / 未复核），模型也未启用 `--require-calibrated-models`，因此 `performance_targets_met=false`。
+以下是开发期 holdout 上最近一次完整盲测（artifact `dai-release-blind-60`，代码 `92e1f23`）的实测值，用于回归对照，**不是**验收结论：该批真值 `labels_source` 非 `human`（新 feed 为 `ai_reviewed`），模型也未启用 `--require-calibrated-models`，因此 `performance_targets_met=false`。
 
 | 项 | 值 |
 | --- | --- |
-| 规模 | 11 集 / 4 个未见 feed / 64 条 produced 真值 |
-| 事件 TP / FP / FN | 54 / 5 / 10 |
-| Precision / Recall / F1 | 0.915 / 0.844 / 0.878 |
-| 每小时误报 | 0.50 |
-| 边界误差 P50 / P95 | 0.92 s / 14.4 s |
+| 规模 | 17 集 / 8 个未见 feed / 66 条 produced 真值 |
+| 事件 TP / FP / FN | 56 / 3 / 10 |
+| Precision / Recall / F1 | 0.949 / 0.849 / 0.896 |
+| 每小时误报 | 0.19 |
+| 边界误差 P50 / P90 / P95 | 0.84 s / 11.7 s / 14.1 s |
 | 屏蔽（unknown）预测 | 9 |
-| host_read 单独计数 | 15 |
+| host_read 真值 / 单独计数 | 26 / 15 |
 | 模型 | `kind=ensemble`，成员为 run 46（11-25 重训）与 run 42（11-18）的分类器 |
+
+**抽样误差**（17 集口径，事件级 95% CI）：P [0.817, 0.963]，R [0.709, 0.893]；按 feed 的 cluster bootstrap：F1 [0.650, 0.912]。因此单轮 F1 差异 **< 0.05 视为噪声**，只有跨轮同向或规则命中可定向解释时才计入基线。11 集旧基线（P .915 / R .844 / F1 .878）比 17 集高约 0.014，属于抽样偏差：新增的 6 集里 5 集只有 host_read 口播（非目标），唯一贡献 produced 真值的 Radio Atlantic 两条全漏。
 
 演进（同一批真值、同一解码配置，仅逐项叠加改动）：
 
@@ -259,9 +262,13 @@ DAI 会在同一 URL 背后按请求替换广告，因此 URL、文件名、RSS 
 | 无锚点抑制 | 规则 3 | 0.785 |
 | 重复文案兜底 | 规则 4 | 0.812 |
 | 商业措辞门槛 | 规则 5 | 0.864 |
-| 台标窗口放宽 + 台内推广词 | 规则 1 扩表 | 0.878 |
+| 台标窗口放宽 + 台内推广词 | 规则 1 扩表 | 0.878（11 集口径） |
+| 盲测集扩到 17 集 / 8 feed | 抽样误差校正 | 0.864（真实基线） |
+| 尾部收缩 | 规则 6：台标起点 / 尾部空白 | 0.896 |
 
-复现方式：`release-train-blind` 工作流，`annotation_run_id=42750364662`、`classifier=mlp`、`context=1`、`host_read=ignore`、`target_scope=produced`、`allow_weak_blind_labels=true`、`require_calibrated_models=false`、`models_run_id=45663886508,45193940806`（逗号分隔多个 run 时会合并为 ensemble）。
+已否决的改动（勿重复尝试）：解码阈值扫描（概率饱和，无变化）；按话术把广告位切细（+1 TP 但 +2 FP，F1 下降）；尾部接管 + 去重组合（0.773 → 0.760）。
+
+复现方式：`release-train-blind` 工作流，`annotation_run_id=46702340131`、`classifier=mlp`、`context=1`、`host_read=ignore`、`target_scope=produced`、`allow_weak_blind_labels=true`、`require_calibrated_models=false`、`models_run_id=45663886508,45193940806`（逗号分隔多个 run 时会合并为 ensemble）、`enter_threshold=0.75`、`exit_threshold=0.6`。
 
 ## 7. 代码地图
 
@@ -274,7 +281,7 @@ DAI 会在同一 URL 背后按请求替换广告，因此 URL、文件名、RSS 
 | `dai_detect/ad_classifier.py` | 窗口广告概率模型（含 `kind=ensemble` 的概率平均） |
 | `dai_detect/mlp_model.py` | MLP 训练/导出/前向（纯 NumPy） |
 | `dai_detect/speech_cues.py` | 词级时间 → 内容线索；赞助商话术、台标语、重复段落锚点 |
-| `dai_detect/cue_rules.py` | 推理期五条文本规则（3.6） |
+| `dai_detect/cue_rules.py` | 推理期六条文本规则（3.6） |
 | `dai_detect/boundary_model.py` | 帧级边界变化特征与模型 |
 | `dai_detect/temporal_decoder.py` | 时序解码 |
 | `dai_detect/refinement.py` | 边界精修 |
