@@ -104,6 +104,25 @@ jobs:
           mkdir -p out/release
           gh run download "$ANNOTATION_RUN" -n "$name" -D out/release --repo "$GITHUB_REPOSITORY"
           ls -la out/release | head -40
+      - name: Merge repository training annotations
+        run: |
+          set -euo pipefail
+          # 本轮 annotate 的 artifact 只覆盖这批新集；训练清单里的历史集是
+          # 人工标注，必须从仓库补回。否则重训会在不报错的情况下丢掉它们。
+          curl -fsSL https://raw.githubusercontent.com/lzo-noth/DAIE/main/datasets/release_train_manifest.jsonl -o out/train_manifest.jsonl
+          curl -fsSL https://raw.githubusercontent.com/lzo-noth/DAIE/main/datasets/release_blind_manifest.jsonl -o out/blind_manifest.jsonl
+          python scripts/seed_annotation_cache.py \
+            --base-dir datasets/release_annotations \
+            --out-dir out/release \
+            --train-manifest out/train_manifest.jsonl \
+            --blind-manifest out/blind_manifest.jsonl
+          python - <<'PY'
+          import json
+          rows = [json.loads(l) for l in open('out/release/annotations.jsonl', encoding='utf-8') if l.strip()]
+          print('training rows after merge:', len(rows), 'ads', sum(len(r.get('ads') or []) for r in rows))
+          if len(rows) < 100:
+              raise SystemExit('training annotations too few after merge')
+          PY
       - name: Verify annotation inputs
         run: |
           set -euo pipefail
