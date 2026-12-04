@@ -519,6 +519,77 @@ class PublishHoldoutTest(unittest.TestCase):
             index = json.loads((dest / "index.json").read_text(encoding="utf-8"))
             self.assertFalse(index["holdout"]["published"])
 
+    def test_new_batch_keeps_episodes_already_in_the_repository(self) -> None:
+        """一次只发布少量新集时，历史训练集（含人工标签）不能被整批覆盖。"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            (source / "annotations.jsonl").write_text(
+                json.dumps(
+                    {
+                        "feed": "B",
+                        "episode": "2",
+                        "source_sha256": "b" * 64,
+                        "audio": "snapshots/b.mp3",
+                        "ads": [{"start_s": 1.0, "end_s": 12.0}],
+                        "labels_source": "ai_reviewed",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (source / "transcripts.jsonl").write_text(
+                json.dumps({"feed": "B", "episode": "2", "source_sha256": "b" * 64}) + "\n",
+                encoding="utf-8",
+            )
+
+            dest = root / "dest"
+            dest.mkdir()
+            (dest / "annotations.jsonl").write_text(
+                json.dumps(
+                    {
+                        "feed": "A",
+                        "episode": "1",
+                        "source_sha256": "a" * 64,
+                        "audio": "snapshots/a.mp3",
+                        "ads": [{"start_s": 5.0, "end_s": 20.0}],
+                        "labels_source": "human",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (dest / "transcripts.jsonl").write_text(
+                json.dumps({"feed": "A", "episode": "1", "source_sha256": "a" * 64}) + "\n",
+                encoding="utf-8",
+            )
+
+            with mock.patch.object(
+                sys,
+                "argv",
+                [
+                    "publish_annotation_data.py",
+                    "--source",
+                    str(source),
+                    "--dest",
+                    str(dest),
+                    "--run-id",
+                    "1",
+                ],
+            ):
+                self.assertEqual(publish_main(), 0)
+
+            rows = [
+                json.loads(line)
+                for line in (dest / "annotations.jsonl").read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            self.assertEqual(len(rows), 2)
+            by_episode = {row["episode"]: row for row in rows}
+            self.assertEqual(by_episode["1"]["labels_source"], "human")
+            self.assertEqual(by_episode["2"]["labels_source"], "ai_reviewed")
+
 
 class CacheIdentityTest(unittest.TestCase):
     def test_same_episode_with_new_audio_is_a_different_cache_entry(self) -> None:

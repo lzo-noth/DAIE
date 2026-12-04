@@ -58,17 +58,51 @@ def _relocate(row: dict, snapshot_dir: str = "snapshots") -> dict:
     return row
 
 
+def _identity(row: dict) -> tuple[str, str, str]:
+    return (
+        str(row.get("feed") or "unknown"),
+        str(row.get("episode") or ""),
+        str(row.get("source_sha256") or ""),
+    )
+
+
+# 人工复核过的标签不能被流水线的机器标签覆盖回去。
+_LABEL_PRIORITY = {"human": 3, "ai_reviewed": 2, "llm_weak": 1}
+
+
+def _rank(row: dict) -> int:
+    return _LABEL_PRIORITY.get(str(row.get("labels_source") or ""), 0)
+
+
 def _publish_jsonl(source: Path, target: Path, snapshot_dir: str = "snapshots") -> dict:
-    rows = []
+    """Merge the pipeline output into the published file instead of replacing it.
+
+    一次只标注一小批新集时，``out/release/annotations.jsonl`` 只包含这批集；
+    直接覆盖会把仓库里历史训练集（人工标注）整批删掉。
+    """
+    merged: dict[tuple[str, str, str], dict] = {}
+    if target.exists():
+        for line in target.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            merged[_identity(row)] = row
+    added = 0
     for line in source.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
-        rows.append(_relocate(json.loads(line), snapshot_dir))
+        row = _relocate(json.loads(line), snapshot_dir)
+        key = _identity(row)
+        previous = merged.get(key)
+        if previous is not None and _rank(previous) >= _rank(row):
+            continue
+        merged[key] = row
+        added += 1
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("w", encoding="utf-8") as handle:
-        for row in rows:
+        for row in merged.values():
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
-    return {"rows": len(rows), "sha256": _sha256(target)}
+    return {"rows": len(merged), "sha256": _sha256(target), "added": added}
 
 
 def _validate_published(dest: Path, index: dict) -> None:
