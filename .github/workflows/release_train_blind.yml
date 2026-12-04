@@ -123,6 +123,33 @@ jobs:
           if len(rows) < 100:
               raise SystemExit('training annotations too few after merge')
           PY
+      - name: Fetch missing training audio snapshots
+        run: |
+          set -euo pipefail
+          # 本轮 artifact 只带这批新集的音频；历史训练集的快照要按清单从
+          # Release 补下载，否则训练会因为读不到文件而中断。
+          python - <<'PY'
+          import json, subprocess
+          from pathlib import Path
+
+          snap = Path('out/release/snapshots')
+          snap.mkdir(parents=True, exist_ok=True)
+          rows = [json.loads(l) for l in open('out/train_manifest.jsonl', encoding='utf-8') if l.strip()]
+          missing = 0
+          for row in rows:
+              sha = str(row.get('source_sha256') or '')
+              url = str(row.get('audio') or '')
+              if not sha or not url.startswith('http'):
+                  continue
+              target = snap / (sha + '.mp3')
+              if target.exists():
+                  continue
+              subprocess.run(['curl', '-fsSL', '--retry', '4', '--retry-all-errors', '-o', str(target), url], check=True)
+              missing += 1
+          print('downloaded snapshots:', missing, 'total:', len(list(snap.glob('*.mp3'))))
+          if len(list(snap.glob('*.mp3'))) < 100:
+              raise SystemExit('training snapshots incomplete')
+          PY
       - name: Verify annotation inputs
         run: |
           set -euo pipefail
