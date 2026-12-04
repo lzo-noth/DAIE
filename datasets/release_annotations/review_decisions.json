@@ -3,7 +3,7 @@
   "labels_source": "ai_reviewed",
   "policy": {
     "ad_types": ["third_party_ad"],
-    "ignore_host_read": true,
+    "ignore_host_read": false,
     "min_confidence": 0.5,
     "max_gap_s": 3.0,
     "min_span_s": 2.0
