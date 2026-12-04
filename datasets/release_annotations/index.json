@@ -1,23 +1,23 @@
 {
-  "published_at": "2026-12-01T17:50:51+00:00",
-  "run_id": "46702340131",
+  "published_at": "2026-12-04T05:00:33+00:00",
+  "run_id": "47255079706",
   "llm_model": "",
   "labels_sources": [
-    "human"
+    "ai_reviewed"
   ],
   "files": {
     "annotations.jsonl": {
-      "rows": 90,
-      "sha256": "f531e8d19fa06477aba939055609a329878afc1b5fd56b8439b12051d5d07348"
+      "rows": 19,
+      "sha256": "2c6bcf4bed4f3ed3b0f5f42166487986ae96f45cab569f8c2609bfc2c544e939"
     },
     "transcripts.jsonl": {
-      "rows": 90,
-      "sha256": "a55e07c80f0ee44eb81066200725a87ee4816b27db017dac612ef8461b23b36c"
+      "rows": 19,
+      "sha256": "17a1ae0b18feb9a8b32e4707288016e61e912273f87b55e2e793976434c708b7"
     }
   },
-  "episodes": 90,
-  "feeds": 34,
-  "ads": 425,
+  "episodes": 19,
+  "feeds": 19,
+  "ads": 83,
   "holdout": {
     "published": false,
     "episodes": 17,
