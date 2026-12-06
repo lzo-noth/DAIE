@@ -70,6 +70,19 @@ class SplitAdEventsTest(unittest.TestCase):
             [event["ad_production_style"] for event in events], ["produced", "host_read"]
         )
 
+    def test_long_blank_gap_splits_even_without_brand_change(self) -> None:
+        """ASR 漏掉一段转写时，品牌为空不能让两条创意被并成一条。"""
+        segments, results = _segments(
+            [(0.0, 20.0), (45.0, 60.0)],
+            ["Alpha", ""],
+            [False, False],
+        )
+        events = split_ad_events(_ad(end=60.0), segments, results)
+        self.assertEqual(
+            [(event["start_s"], event["end_s"]) for event in events],
+            [(0.0, 20.0), (45.0, 60.0)],
+        )
+
     def test_unknown_block_is_not_promoted(self) -> None:
         segments, results = _segments(
             [(0.0, 20.0), (20.0, 40.0)], ["Alpha", "Beta"], [False, False]

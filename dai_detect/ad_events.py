@@ -14,6 +14,9 @@
 from __future__ import annotations
 
 EVENT_GRANULARITY = "sponsor_creative"
+# 同一广告位里两条创意之间通常是换气/音乐过渡；超过这个长度的空白说明
+# 中间那段转写缺失（ASR 漏识），不能因为品牌字段缺失就把两条并成一条。
+DEFAULT_MAX_GAP_S = 20.0
 
 
 def _brand(verdict: dict) -> str:
@@ -32,6 +35,7 @@ def split_ad_events(
     segments: list[dict],
     results: dict[str, dict],
     min_duration_s: float = 5.0,
+    max_gap_s: float = DEFAULT_MAX_GAP_S,
 ) -> list[dict]:
     """Return per-creative events for one annotated ad block.
 
@@ -58,7 +62,14 @@ def split_ad_events(
         if groups:
             current = groups[-1]
             brand_changed = bool(brand and current["brand"] and brand != current["brand"])
-            if current["style"] == style and not brand_changed:
+            # 转写缺失造成的大段空白也必须切开：品牌字段为空时，下面这些
+            # 校验会把两条独立创意误并成一条。
+            gap_too_large = start - current["end"] > max_gap_s
+            if (
+                current["style"] == style
+                and not brand_changed
+                and not gap_too_large
+            ):
                 current["start"] = min(current["start"], start)
                 current["end"] = max(current["end"], end)
                 current["brand"] = current["brand"] or brand
@@ -111,6 +122,7 @@ def split_annotation_row(
     row: dict,
     transcript: dict | None,
     min_duration_s: float = 5.0,
+    max_gap_s: float = DEFAULT_MAX_GAP_S,
 ) -> tuple[dict, int, int]:
     """Split every ad in an annotation row; return (row, before, after)."""
     ads = list(row.get("ads") or [])
@@ -120,6 +132,6 @@ def split_annotation_row(
     results = dict(transcript.get("results") or {})
     events: list[dict] = []
     for ad in ads:
-        events.extend(split_ad_events(ad, segments, results, min_duration_s))
+        events.extend(split_ad_events(ad, segments, results, min_duration_s, max_gap_s))
     events.sort(key=lambda item: float(item["start_s"]))
     return {**row, "ads": events}, len(ads), len(events)
