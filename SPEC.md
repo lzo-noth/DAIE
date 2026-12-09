@@ -268,6 +268,8 @@ DAI 会在同一 URL 背后按请求替换广告，因此 URL、文件名、RSS 
 
 已否决的改动（勿重复尝试）：解码阈值扫描（概率饱和，无变化）；退出阈值放宽到 0.40（TP 56→57，但 FP 3→7、P .949→.892、F1 .896→.886，WWDTM 新增 3 个误报）；按话术把广告位切细（+1 TP 但 +2 FP，F1 下降）；「锚点落在外事件尾部」兜底（13 个触发点仅 1 个命中真值，收紧后收益 +0.01 F1，落在单轮噪声内）；尾部接管 + 去重组合（0.773 → 0.760）。
 
+**训练集扩到 109 集（+19 集 ai_reviewed）无收益**：在四种配置下都没有超过 90 集 human 基线——produced-only 标注 F1 .779、补回 host_read 后 .740、再加长空白切分修复 GT 后 .827，均低于 90 集的 .853（同一盲测 GT 口径）。新增集以访谈/科技类为主（host_read 占广告段 60% 以上），与盲测的 NPR 新闻杂志风格差异过大，模型泛化没有受益。若要重试扩集，必须按风格筛选（新闻杂志类），而不是按 feed 轮询每档取一集。
+
 复现方式：`release-train-blind` 工作流，`annotation_run_id=46702340131`、`classifier=mlp`、`context=1`、`host_read=ignore`、`target_scope=produced`、`allow_weak_blind_labels=true`、`require_calibrated_models=false`、`models_run_id=45663886508,45193940806`（逗号分隔多个 run 时会合并为 ensemble）、`enter_threshold=0.75`、`exit_threshold=0.6`。
 
 ## 7. 代码地图
