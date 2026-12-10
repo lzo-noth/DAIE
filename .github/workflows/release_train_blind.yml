@@ -118,10 +118,12 @@ jobs:
             --blind-manifest out/blind_manifest.jsonl
           python - <<'PY'
           import json
+          manifest = [json.loads(l) for l in open('out/train_manifest.jsonl', encoding='utf-8') if l.strip()]
           rows = [json.loads(l) for l in open('out/release/annotations.jsonl', encoding='utf-8') if l.strip()]
-          print('training rows after merge:', len(rows), 'ads', sum(len(r.get('ads') or []) for r in rows))
-          if len(rows) < 100:
-              raise SystemExit('training annotations too few after merge')
+          print('training rows after merge:', len(rows), 'manifest rows:', len(manifest),
+                'ads', sum(len(r.get('ads') or []) for r in rows))
+          if len(rows) < len(manifest):
+              raise SystemExit(f'training annotations incomplete: {len(rows)} < {len(manifest)} manifest rows')
           PY
       - name: Fetch missing training audio snapshots
         run: |
@@ -135,6 +137,8 @@ jobs:
           snap = Path('out/release/snapshots')
           snap.mkdir(parents=True, exist_ok=True)
           rows = [json.loads(l) for l in open('out/train_manifest.jsonl', encoding='utf-8') if l.strip()]
+          expected = {(str(r.get('source_sha256') or ''), str(r.get('audio') or ''))
+                      for r in rows if str(r.get('source_sha256') or '')}
           missing = 0
           for row in rows:
               sha = str(row.get('source_sha256') or '')
@@ -146,8 +150,8 @@ jobs:
                   continue
               subprocess.run(['curl', '-fsSL', '--retry', '4', '--retry-all-errors', '-o', str(target), url], check=True)
               missing += 1
-          print('downloaded snapshots:', missing, 'total:', len(list(snap.glob('*.mp3'))))
-          if len(list(snap.glob('*.mp3'))) < 100:
+          print('downloaded snapshots:', missing, 'total:', len(list(snap.glob('*.mp3'))), 'expected:', len(expected))
+          if len(list(snap.glob('*.mp3'))) < len(expected):
               raise SystemExit('training snapshots incomplete')
           PY
       - name: Verify annotation inputs
