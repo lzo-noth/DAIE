@@ -231,18 +231,20 @@ DAI 会在同一 URL 背后按请求替换广告，因此 URL、文件名、RSS 
 
 ## 6.5 当前基线（诊断性，非验收）
 
-以下是开发期 holdout 上最近一次完整盲测（artifact `dai-release-blind-60`，代码 `92e1f23`）的实测值，用于回归对照，**不是**验收结论：该批真值 `labels_source` 非 `human`（新 feed 为 `ai_reviewed`），模型也未启用 `--require-calibrated-models`，因此 `performance_targets_met=false`。
+以下是开发期 holdout 上最近一次完整盲测（artifact `dai-release-blind-70`，代码 `e172eb8`）的实测值，用于回归对照，**不是**验收结论：该批真值 `labels_source` 非 `human`（新 feed 为 `ai_reviewed`），模型也未启用 `--require-calibrated-models`，因此 `performance_targets_met=false`。
 
 | 项 | 值 |
 | --- | --- |
-| 规模 | 17 集 / 8 个未见 feed / 66 条 produced 真值 |
-| 事件 TP / FP / FN | 56 / 3 / 10 |
-| Precision / Recall / F1 | 0.949 / 0.849 / 0.896 |
-| 每小时误报 | 0.19 |
-| 边界误差 P50 / P90 / P95 | 0.84 s / 11.7 s / 14.1 s |
-| 屏蔽（unknown）预测 | 9 |
-| host_read 真值 / 单独计数 | 26 / 15 |
+| 规模 | 17 集 / 8 个未见 feed / 65 条 produced 真值 |
+| 事件 TP / FP / FN | 55 / 10 / 10 |
+| Precision / Recall / F1 | 0.846 / 0.846 / 0.846 |
+| 每小时误报 | 0.62 |
+| 边界误差 P50 / P90 / P95 | 0.85 s / 11.6 s / 13.6 s |
+| 屏蔽（unknown）预测 | 8 |
+| host_read 单独计数 | 13 |
 | 模型 | `kind=ensemble`，成员为 run 46（11-25 重训）与 run 42（11-18）的分类器 |
+
+这一版把盲测真值升级为「长空白切分」修复后的版本（`annotation_run_id=47682626509`）：广告位内部转写缺失超过 20 s 时强制切成两条创意。修复前 The Moth 的两条创意被并成一条 100 s 广告，导致该 feed 的 TP 恒为 0。修复后 GT 条数 105 → 106，其余 16 集逐条不变。
 
 **抽样误差**（17 集口径，事件级 95% CI）：P [0.817, 0.963]，R [0.709, 0.893]；按 feed 的 cluster bootstrap：F1 [0.650, 0.912]。因此单轮 F1 差异 **< 0.05 视为噪声**，只有跨轮同向或规则命中可定向解释时才计入基线。11 集旧基线（P .915 / R .844 / F1 .878）比 17 集高约 0.014，属于抽样偏差：新增的 6 集里 5 集只有 host_read 口播（非目标），唯一贡献 produced 真值的 Radio Atlantic 两条全漏。
 
@@ -265,12 +267,13 @@ DAI 会在同一 URL 背后按请求替换广告，因此 URL、文件名、RSS 
 | 台标窗口放宽 + 台内推广词 | 规则 1 扩表 | 0.878（11 集口径） |
 | 盲测集扩到 17 集 / 8 feed | 抽样误差校正 | 0.864（真实基线） |
 | 尾部收缩 | 规则 6：台标起点 / 尾部空白 | 0.896 |
+| 真值长空白切分修复 | 转写缺失 >20 s 强制切创意 | 0.846（新尺基线） |
 
 已否决的改动（勿重复尝试）：解码阈值扫描（概率饱和，无变化）；退出阈值放宽到 0.40（TP 56→57，但 FP 3→7、P .949→.892、F1 .896→.886，WWDTM 新增 3 个误报）；按话术把广告位切细（+1 TP 但 +2 FP，F1 下降）；「锚点落在外事件尾部」兜底（13 个触发点仅 1 个命中真值，收紧后收益 +0.01 F1，落在单轮噪声内）；尾部接管 + 去重组合（0.773 → 0.760）。
 
-**训练集扩到 109 集（+19 集 ai_reviewed）无收益**：在四种配置下都没有超过 90 集 human 基线——produced-only 标注 F1 .779、补回 host_read 后 .740、再加长空白切分修复 GT 后 .827，均低于 90 集的 .853（同一盲测 GT 口径）。新增集以访谈/科技类为主（host_read 占广告段 60% 以上），与盲测的 NPR 新闻杂志风格差异过大，模型泛化没有受益。若要重试扩集，必须按风格筛选（新闻杂志类），而不是按 feed 轮询每档取一集。
+**训练集扩到 109 集（+19 集 ai_reviewed）无收益**：在四种配置下都没有超过 90 集 human 基线——produced-only 标注 F1 .779、补回 host_read 后 .740、再加长空白切分修复 GT 后 .827，均低于 90 集在同尺 GT 上的 .846（run 70）。新增集以访谈/科技类为主（host_read 占广告段 60% 以上），与盲测的 NPR 新闻杂志风格差异过大，模型泛化没有受益。若要重试扩集，必须按风格筛选（新闻杂志类），而不是按 feed 轮询每档取一集。
 
-复现方式：`release-train-blind` 工作流，`annotation_run_id=46702340131`、`classifier=mlp`、`context=1`、`host_read=ignore`、`target_scope=produced`、`allow_weak_blind_labels=true`、`require_calibrated_models=false`、`models_run_id=45663886508,45193940806`（逗号分隔多个 run 时会合并为 ensemble）、`enter_threshold=0.75`、`exit_threshold=0.6`。
+复现方式：`release-train-blind` 工作流，`annotation_run_id=47682626509`、`classifier=mlp`、`context=1`、`host_read=ignore`、`target_scope=produced`、`allow_weak_blind_labels=true`、`require_calibrated_models=false`、`models_run_id=45663886508,45193940806`（逗号分隔多个 run 时会合并为 ensemble）、`enter_threshold=0.75`、`exit_threshold=0.6`。
 
 ## 7. 代码地图
 

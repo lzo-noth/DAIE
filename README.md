@@ -41,7 +41,7 @@
 
 ### 当前基线（诊断性，非验收）
 
-最近一次完整盲测（17 集 / 8 个未见 feed / 66 条 produced 真值，artifact `dai-release-blind-60`）：事件 **P 0.949 / R 0.849 / F1 0.896**，每小时误报 0.19，边界误差 P50 0.84 s、P90 11.7 s、P95 14.1 s。该批真值中新增 feed 为 `ai_reviewed`、模型未启用严格校准门禁，因此只是回归基线，`performance_targets_met=false`。
+最近一次完整盲测（17 集 / 8 个未见 feed / 65 条 produced 真值，artifact `dai-release-blind-70`）：事件 **P 0.846 / R 0.846 / F1 0.846**，每小时误报 0.62，边界误差 P50 0.85 s、P90 11.6 s、P95 13.6 s。这一版盲测真值用「长空白切分」修复过（广告位内转写缺失 >20 s 时强制切成两条创意，修复前 The Moth 的两条创意被并成一条、TP 恒为 0）。该批真值中新增 feed 为 `ai_reviewed`、模型未启用严格校准门禁，因此只是回归基线，`performance_targets_met=false`。
 
 抽样误差提醒：17 集口径的事件级 95% CI 为 P [0.817, 0.963]、R [0.709, 0.893]，按 feed 的 cluster bootstrap F1 为 [0.650, 0.912]；**单轮 F1 差异小于 0.05 不足以作为改进证据**。11 集旧基线（F1 0.878）偏高约 0.014，属于抽样偏差。
 
