@@ -6,6 +6,7 @@ import numpy as np
 
 from dai_detect.cue_rules import (
     rescue_missed_sponsor_reads,
+    split_events_by_brand,
     suppress_bumper_reads,
     suppress_uncommercial_events,
     suppress_unanchored_events,
@@ -235,6 +236,58 @@ class TailTrimTest(unittest.TestCase):
         events = [_event(100.0, 118.0)]
         trimmed = trim_event_tails(events, segments, [])
         self.assertAlmostEqual(trimmed[0]["end_s"], 118.0, delta=0.1)
+
+
+class BrandSplitTest(unittest.TestCase):
+    def _results(self, *brands: str) -> dict[str, dict]:
+        return {
+            str(index): {"is_ad": True, "host_read": False, "brand": brand}
+            for index, brand in enumerate(brands)
+        }
+
+    def test_back_to_back_creatives_are_split(self) -> None:
+        segments = _segments(
+            (1914.5, 1927.8, "This podcast is supported by Carvana."),
+            (1927.8, 1958.0, "This message comes from Jerry."),
+        )
+        events = [_event(1915.7, 1946.0)]
+        split = split_events_by_brand(events, segments, self._results("Carvana", "Jerry"))
+        self.assertEqual(
+            [(event["start_s"], event["end_s"]) for event in split],
+            [(1915.7, 1927.8), (1927.8, 1946.0)],
+        )
+
+    def test_single_brand_event_is_untouched(self) -> None:
+        segments = _segments(
+            (100.0, 110.0, "This message comes from Angie."),
+            (110.0, 120.0, "Angie has been helping homeowners."),
+        )
+        events = [_event(100.0, 120.0)]
+        split = split_events_by_brand(events, segments, self._results("Angie", "Angie"))
+        self.assertEqual([(e["start_s"], e["end_s"]) for e in split], [(100.0, 120.0)])
+
+    def test_empty_brand_continues_the_previous_creative(self) -> None:
+        segments = _segments(
+            (100.0, 110.0, "This message comes from BetterHelp."),
+            (110.0, 118.0, "Cost and coverage may vary."),
+        )
+        events = [_event(100.0, 118.0)]
+        split = split_events_by_brand(events, segments, self._results("BetterHelp", ""))
+        self.assertEqual([(e["start_s"], e["end_s"]) for e in split], [(100.0, 118.0)])
+
+    def test_fragment_below_min_ad_is_dropped(self) -> None:
+        segments = _segments(
+            (100.0, 130.0, "This message comes from Jerry."),
+            (130.0, 134.0, "This message comes from Angie."),
+        )
+        events = [_event(100.0, 134.0)]
+        split = split_events_by_brand(events, segments, self._results("Jerry", "Angie"))
+        self.assertEqual([(e["start_s"], e["end_s"]) for e in split], [(100.0, 130.0)])
+
+    def test_missing_results_leave_events_alone(self) -> None:
+        segments = _segments((100.0, 120.0, "anything"))
+        events = [_event(100.0, 120.0)]
+        self.assertEqual(split_events_by_brand(events, segments, None), events)
 
 
 if __name__ == "__main__":

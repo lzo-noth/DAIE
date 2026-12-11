@@ -26,6 +26,7 @@ from .forensic import StereoForensicExtractor
 from .refinement import refine_events
 from .cue_rules import (
     rescue_missed_sponsor_reads,
+    split_events_by_brand,
     suppress_bumper_reads,
     suppress_uncommercial_events,
     suppress_unanchored_events,
@@ -64,6 +65,9 @@ class SingleConfig:
     # 词级转写（运行时由离线 ASR 产生）。模型声明 speech_cues 时必须提供，
     # 否则内容线索会全为 0，等于让模型少看证据却照样输出结果。
     transcript_segments: Optional[list] = None
+    # 逐段的 LLM 判定（品牌/是否广告）。只用于把连播广告位按品牌切成独立创意，
+    # 缺失时该规则自动跳过，不影响其余流程。
+    transcript_results: Optional[dict] = None
     # 转写里的台标语/赞助商话术是声学之外的独立证据：默认开启这两条后处理规则。
     cue_rules: bool = True
     # 没有现成转写时允许调用离线 ASR（faster-whisper）生成词级时间。
@@ -287,6 +291,10 @@ def analyze_single(
             # 完全不宣告赞助商的节目（The Moth）里，故事段落和台内推广都没有
             # 商业措辞；只有带域名/优惠码/价格的检出才算第三方广告。
             events = suppress_uncommercial_events(events, cfg.transcript_segments, anchors)
+            # 连播广告位里几条创意首尾相接，声学上没有边界；逐段品牌是唯一可靠的切口。
+            events = split_events_by_brand(
+                events, cfg.transcript_segments, cfg.transcript_results, cfg.min_ad_s
+            )
             # 所有规则都可能留下“广告播完了还在继续”的尾巴；最后统一收紧，
             # 否则一条 21 s 创意会被拉成 45–70 s，IoU 刚好掉到匹配阈值以下。
             events = trim_event_tails(events, cfg.transcript_segments, anchors, cfg.min_ad_s)

@@ -241,7 +241,6 @@ def trim_event_tails(
     blank_gap_s: float = 8.0,
 ) -> list[dict]:
     """Shrink the non-ad tail that the decoder swallowed into an event.
-
     盲测 58 的长尾误报是同一个形态：广告位播完后，解码继续把节目开场
     （"From NPR and WBEZ Chicago, this is…"）或整段片头音乐并进事件。起点
     通常准到 1 s 内，终点却系统性偏后 10–25 s，把一条 21 s 的赞助创意拉成
@@ -291,4 +290,60 @@ def trim_event_tails(
         else:
             trimmed.append(event)
     return trimmed
+
+
+def split_events_by_brand(
+    events: list[dict],
+    segments: list[dict] | None,
+    results: dict[str, dict] | None,
+    min_ad_s: float = 10.0,
+) -> list[dict]:
+    """Split one decoded event into separate creatives when several brands run back to back.
+
+    连播广告位里几条创意首尾相接，声学上没有任何标记，解码只会给出一条长事件，
+    边界随品牌切换点漂移 10–20 s。逐段标注的品牌字段是唯一可靠的切口：GT 的
+    「一条赞助创意」边界正好落在品牌变化处。
+    只在区间内出现至少两个品牌组时才切分，单品牌事件原样保留，避免把一条
+    正常创意切碎。
+    """
+    if not events or not segments or not results:
+        return events
+    split: list[dict] = []
+    for event in events:
+        start = float(event.get("start", event.get("start_s", 0.0)))
+        end = float(event.get("end", event.get("end_s", 0.0)))
+        groups: list[list] = []  # [brand, group_start, group_end]
+        for index, segment in enumerate(segments):
+            seg_start = float(segment.get("start_s") or 0.0)
+            seg_end = float(segment.get("end_s") or 0.0)
+            if seg_end <= start or seg_start >= end:
+                continue
+            verdict = results.get(str(index)) or {}
+            if verdict.get("is_ad") is not True or verdict.get("host_read"):
+                continue
+            brand = str(verdict.get("brand") or "").strip()
+            # 空品牌视为上一条创意的延续（免责声明、域名尾句常被判成无品牌）。
+            if groups and (not brand or brand == groups[-1][0]):
+                groups[-1][0] = groups[-1][0] or brand
+                groups[-1][2] = max(groups[-1][2], min(seg_end, end))
+            else:
+                groups.append([brand, max(seg_start, start), min(seg_end, end)])
+        if len(groups) < 2:
+            split.append(event)
+            continue
+        for _, group_start, group_end in groups:
+            if group_end - group_start < min_ad_s:
+                continue
+            split.append(
+                {
+                    **event,
+                    "start": round(group_start, 2),
+                    "start_s": round(group_start, 2),
+                    "end": round(group_end, 2),
+                    "end_s": round(group_end, 2),
+                    "duration_s": round(group_end - group_start, 2),
+                    "evidence": {**(event.get("evidence") or {}), "brand_split": True},
+                }
+            )
+    return split
 

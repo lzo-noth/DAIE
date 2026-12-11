@@ -273,9 +273,9 @@ def _independence_check(
     )
 
 
-def _load_transcript_segments(
+def _load_transcript_row(
     path: Path, audio_path: Path, feed: str
-) -> list[dict] | None:
+) -> dict | None:
     """Pick the transcript row for this audio (sha256 first, then unique feed)."""
     from dai_detect.audio import source_sha256
 
@@ -287,11 +287,11 @@ def _load_transcript_segments(
     digest = source_sha256(str(audio_path))
     for row in rows:
         if str(row.get("source_sha256") or "") == digest:
-            return row.get("segments")
+            return row
     if feed:
         matches = [row for row in rows if str(row.get("feed") or "") == feed]
         if len(matches) == 1:
-            return matches[0].get("segments")
+            return matches[0]
     return None
 
 
@@ -393,6 +393,12 @@ def main() -> int:
         except (OSError, ValueError):
             model_expects_cues = False
 
+    transcript_row = (
+        _load_transcript_row(args.transcripts, args.audio, args.feed)
+        if args.transcripts and model_expects_cues
+        else None
+    ) or {}
+
     cfg = SingleConfig(
         min_ad_s=args.min_ad,
         enter_threshold=(
@@ -402,11 +408,8 @@ def main() -> int:
         model_path=str(args.model) if args.model else None,
         boundary_model_path=str(args.boundary_model) if args.boundary_model else None,
         proxy=args.proxy,
-        transcript_segments=(
-            _load_transcript_segments(args.transcripts, args.audio, args.feed)
-            if args.transcripts and model_expects_cues
-            else None
-        ),
+        transcript_segments=transcript_row.get("segments"),
+        transcript_results=transcript_row.get("results"),
         auto_transcribe=bool(args.asr) and not args.transcripts,
         asr_model=args.asr_model or None,
         require_models=args.require_models,
