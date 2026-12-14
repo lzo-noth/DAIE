@@ -275,14 +275,28 @@ class BrandSplitTest(unittest.TestCase):
         split = split_events_by_brand(events, segments, self._results("BetterHelp", ""))
         self.assertEqual([(e["start_s"], e["end_s"]) for e in split], [(100.0, 118.0)])
 
-    def test_fragment_below_min_ad_is_dropped(self) -> None:
+    def test_short_fragment_is_merged_back(self) -> None:
+        # 4 s 的尾段不够 min_ad_s，不能单独成事件，但也不能丢：并回前一段。
         segments = _segments(
             (100.0, 130.0, "This message comes from Jerry."),
             (130.0, 134.0, "This message comes from Angie."),
         )
         events = [_event(100.0, 134.0)]
         split = split_events_by_brand(events, segments, self._results("Jerry", "Angie"))
-        self.assertEqual([(e["start_s"], e["end_s"]) for e in split], [(100.0, 130.0)])
+        self.assertEqual([(e["start_s"], e["end_s"]) for e in split], [(100.0, 134.0)])
+
+    def test_brand_spelling_variants_stay_one_creative(self) -> None:
+        # 盲测 71 的 Mitty 读稿被转写写成 "Mitty Health" 与 "Mitty"，
+        # 按字面比较会把一条 15 s 创意切成两个碎片并全部丢弃。
+        segments = _segments(
+            (1935.8, 1941.4, "This message comes from Mitty Health."),
+            (1941.4, 1954.9, "Mitty is changing that with virtual care."),
+        )
+        events = [_event(1936.5, 1951.3)]
+        split = split_events_by_brand(
+            events, segments, self._results("Mitty Health", "Mitty")
+        )
+        self.assertEqual([(e["start_s"], e["end_s"]) for e in split], [(1936.5, 1951.3)])
 
     def test_missing_results_leave_events_alone(self) -> None:
         segments = _segments((100.0, 120.0, "anything"))

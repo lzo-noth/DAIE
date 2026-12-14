@@ -292,6 +292,22 @@ def trim_event_tails(
     return trimmed
 
 
+def _same_brand(left: str, right: str) -> bool:
+    """Treat brand spelling variants as one creative.
+
+    转写里的品牌名同一条创意内并不稳定：盲测 71 的 Mitty 读稿被写成
+    ``Mitty Health`` 与 ``Mitty``，按字面比较会在同一句里切出新品牌，把一条
+    15 s 创意切成两个都低于 ``min_ad_s`` 的碎片。
+    """
+    first = left.strip().casefold()
+    second = right.strip().casefold()
+    if not first or not second:
+        return True
+    if first == second:
+        return True
+    return first.startswith(second) or second.startswith(first)
+
+
 def split_events_by_brand(
     events: list[dict],
     segments: list[dict] | None,
@@ -323,7 +339,7 @@ def split_events_by_brand(
                 continue
             brand = str(verdict.get("brand") or "").strip()
             # 空品牌视为上一条创意的延续（免责声明、域名尾句常被判成无品牌）。
-            if groups and (not brand or brand == groups[-1][0]):
+            if groups and _same_brand(brand, groups[-1][0]):
                 groups[-1][0] = groups[-1][0] or brand
                 groups[-1][2] = max(groups[-1][2], min(seg_end, end))
             else:
@@ -331,9 +347,21 @@ def split_events_by_brand(
         if len(groups) < 2:
             split.append(event)
             continue
-        for _, group_start, group_end in groups:
-            if group_end - group_start < min_ad_s:
-                continue
+        # 短于 min_ad_s 的组不能单独成事件，但也不能丢：它可能是被切碎的同一
+        # 条创意，直接丢弃会让整条创意从输出里消失（盲测 71 少了一个 TP）。
+        merged: list[list] = []
+        for group in groups:
+            if merged and group[2] - group[1] < min_ad_s:
+                merged[-1][2] = max(merged[-1][2], group[2])
+            else:
+                merged.append(list(group))
+        if len(merged) > 1 and merged[0][2] - merged[0][1] < min_ad_s:
+            merged[1][1] = min(merged[1][1], merged[0][1])
+            merged.pop(0)
+        if len(merged) < 2:
+            split.append(event)
+            continue
+        for _, group_start, group_end in merged:
             split.append(
                 {
                     **event,
