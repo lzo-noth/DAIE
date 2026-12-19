@@ -69,6 +69,15 @@ from dai_detect.speech_cues import (
     attach_speech_cues,
     marker_times,
     phrase_times,
+    repeated_phrase_times,
+    sponsor_phrase_times,
+)
+from dai_detect.cue_rules import (
+    rescue_missed_sponsor_reads,
+    suppress_bumper_reads,
+    suppress_unanchored_events,
+    suppress_uncommercial_events,
+    trim_event_tails,
 )
 from dai_detect.feed_identity import canonical_feed_key
 from dai_detect.single_features import (
@@ -104,6 +113,8 @@ class EpisodeSample:
     boundary_features: np.ndarray
     cue_starts: list = field(default_factory=list)
     cue_phrases: list = field(default_factory=list)
+    # 边界阈值校准要复现部署端的文本规则层，因此保留整段转写而不只是线索时间点。
+    segments: list = field(default_factory=list)
     ignored: list = field(default_factory=list)
     host_read: list = field(default_factory=list)
 
@@ -1094,6 +1105,37 @@ def _select_boundary_candidate(
     }
 
 
+def _replay_cue_rules(
+    events: list[dict],
+    segments: list[dict],
+    times: np.ndarray,
+    probabilities: np.ndarray,
+    min_ad_s: float = MIN_AD_S,
+) -> list[dict]:
+    """Apply the deployment rule chain so calibration measures the shipped pipeline.
+
+    边界阈值校准此前只重放纯声学解码，召回被压在设计阈值之下，虽然部署端还会
+    跑七条文本规则。两边口径不一致时，``deployment_calibration`` 描述的就不是
+    实际系统，这里按 ``single_episode`` 的顺序补齐（品牌切分需要逐段判定，训练
+    数据里没有，故不参与）。
+    """
+    if not segments:
+        return events
+    events = suppress_bumper_reads(events, segments)
+    anchors = sponsor_phrase_times(segments)
+    events = rescue_missed_sponsor_reads(
+        events, times, probabilities, anchors, min_ad_s, span_s=1.0
+    )
+    events = suppress_unanchored_events(events, anchors)
+    if 0 < len(anchors) < 3:
+        repeated = repeated_phrase_times(segments)
+        events = rescue_missed_sponsor_reads(
+            events, times, probabilities, repeated, min_ad_s, span_s=1.0, floor=0.45
+        )
+    events = suppress_uncommercial_events(events, segments, anchors)
+    return trim_event_tails(events, segments, anchors, min_ad_s)
+
+
 def _choose_boundary_thresholds(
     train_indices: list[int],
     samples: list[EpisodeSample],
@@ -1186,6 +1228,9 @@ def _choose_boundary_thresholds(
                 min_ad_s=10.0,
                 enter_threshold=enter,
                 exit_threshold=exit_value,
+            )
+            events = _replay_cue_rules(
+                events, sample.segments, sample.windows["times"], probabilities
             )
             features = sample.boundary_features.astype(np.float32)
             ground_truth = [
@@ -2269,6 +2314,7 @@ def main() -> int:
                 boundary_features=change["features"].astype(np.float16),
                 cue_starts=list(result.get("cue_starts") or []),
                 cue_phrases=list(result.get("cue_phrases") or []),
+                segments=list(transcripts.get(_transcript_key(entry)) or []),
                 ignored=list(unknown_spans) if ads is not None else [],
                 host_read=list(host_read_spans) if ads is not None else [],
             )
