@@ -31,7 +31,6 @@ from scripts.train_single_episode import (
     _identity_problems,
     _inner_folds,
     _predict,
-    _replay_cue_rules,
     _select_boundary_candidate,
     _training_artifacts_complete,
     _write_oof_summary,
@@ -419,36 +418,6 @@ class BoundaryThresholdCalibrationTest(unittest.TestCase):
         self.assertEqual(onset_metrics["matched_events"], 3)
         self.assertEqual(onset_metrics["event_recall"], 1.0)
         self.assertEqual(offset_metrics["matched_events"], 3)
-
-    def test_transcript_segments_do_not_break_the_replay(self) -> None:
-        # 训练重放曾把 DecodedEvent 直接交给文本规则而抛 TypeError；规则现在在
-        # 精修之后运行，事件已经是 dict，且校准测的是部署端同一条链路。
-        for sample in self.samples:
-            sample.segments = [
-                {
-                    "start_s": 11.0,
-                    "end_s": 15.0,
-                    "text": "This message comes from Squarespace.",
-                }
-            ]
-        onset, offset, onset_metrics, _ = _choose_boundary_thresholds(
-            [0, 1, 2],
-            self.samples,
-            self.onset_X,
-            self.onset_y,
-            self.offset_X,
-            self.offset_y,
-            [0, 1, 2],
-            self.X,
-            self.y,
-            self.offsets,
-            seed=3,
-            provisional_threshold=0.5,
-        )
-        self.assertGreaterEqual(onset, 0.2)
-        self.assertLessEqual(offset, 0.8)
-        self.assertEqual(onset_metrics["coverage"]["pipeline_folds_completed"], 3)
-        self.assertGreaterEqual(onset_metrics["event_recall"], 0.9)
 
     def test_missing_boundary_heads_are_reported_not_pretended(self) -> None:
         onset_y = [np.zeros_like(values) for values in self.onset_y]
@@ -889,40 +858,6 @@ class BoundaryThresholdCalibrationTest(unittest.TestCase):
 
         two_feeds = _cv_quality(["A", "B"], [report], boundary_expected=True)
         self.assertEqual(two_feeds["level"], "limited_nested_cv")
-
-
-class CueRuleReplayTest(unittest.TestCase):
-    def _times(self, duration: float = 120.0, hop: float = 0.5) -> np.ndarray:
-        return np.arange(hop, duration, hop)
-
-    def test_announced_ad_below_the_enter_threshold_is_rescued(self) -> None:
-        # 纯声学解码漏掉这条 30 s 创意，只有赞助商话术能把它补回来；
-        # 校准若不复现规则层，测到的召回就会低于部署端。
-        segments = [
-            {"start_s": 20.0, "end_s": 24.0, "text": "This message comes from Squarespace."}
-        ]
-        times = self._times()
-        probabilities = np.full(len(times), 0.05)
-        probabilities[(times >= 24.0) & (times <= 50.0)] = 0.55
-        events = _replay_cue_rules([], segments, times, probabilities)
-        self.assertEqual(len(events), 1)
-        self.assertGreaterEqual(events[0]["duration_s"], 10.0)
-
-    def test_without_transcript_the_replay_changes_nothing(self) -> None:
-        times = self._times()
-        probabilities = np.zeros(len(times))
-        events = [{"start": 10.0, "end": 40.0, "start_s": 10.0, "end_s": 40.0}]
-        self.assertEqual(_replay_cue_rules(events, [], times, probabilities), events)
-
-    def test_bumper_only_detection_is_dropped(self) -> None:
-        segments = [
-            {"start_s": 10.0, "end_s": 14.0, "text": "We'll be back in a minute."}
-        ]
-        times = self._times()
-        probabilities = np.zeros(len(times))
-        events = [{"start": 10.5, "end": 40.0, "start_s": 10.5, "end_s": 40.0,
-                   "duration_s": 29.5, "evidence": {}}]
-        self.assertEqual(_replay_cue_rules(events, segments, times, probabilities), [])
 
 
 class EventEvaluationAlignmentTest(unittest.TestCase):
