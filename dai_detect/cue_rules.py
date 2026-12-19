@@ -30,6 +30,8 @@ RESCUE_LOOKAHEAD_S = 30.0
 # 前瞻只有 1.5 s 时会漏掉，放宽到 3 s。
 BUMPER_LEAD_S = 3.0
 BUMPER_TRAIL_S = 6.0
+# 品牌切分产出的片段若已被另一条解码事件覆盖到这个比例，就只是重复检出。
+COVER_RATIO = 0.8
 
 # 商业措辞：第三方广告几乎总会给域名、优惠码或价格；节目自己的推广常用 .org。
 _COMMERCIAL_DOMAIN = re.compile(
@@ -308,6 +310,14 @@ def _same_brand(left: str, right: str) -> bool:
     return first.startswith(second) or second.startswith(first)
 
 
+def _covered_ratio(start: float, end: float, span: tuple[float, float]) -> float:
+    """How much of ``[start, end)`` the ``span`` already covers."""
+    overlap = min(end, span[1]) - max(start, span[0])
+    if overlap <= 0.0 or end <= start:
+        return 0.0
+    return overlap / (end - start)
+
+
 def split_events_by_brand(
     events: list[dict],
     segments: list[dict] | None,
@@ -324,7 +334,8 @@ def split_events_by_brand(
     """
     if not events or not segments or not results:
         return events
-    split: list[dict] = []
+    solid: list[tuple[float, float]] = []
+    pending: list[tuple[dict, list[list]]] = []
     for event in events:
         start = float(event.get("start", event.get("start_s", 0.0)))
         end = float(event.get("end", event.get("end_s", 0.0)))
@@ -344,25 +355,38 @@ def split_events_by_brand(
                 groups[-1][2] = max(groups[-1][2], min(seg_end, end))
             else:
                 groups.append([brand, max(seg_start, start), min(seg_end, end)])
-        if len(groups) < 2:
-            split.append(event)
-            continue
-        # 短于 min_ad_s 的组不能单独成事件，但也不能丢：它可能是被切碎的同一
-        # 条创意，直接丢弃会让整条创意从输出里消失（盲测 71 少了一个 TP）。
         merged: list[list] = []
-        for group in groups:
-            if merged and group[2] - group[1] < min_ad_s:
-                merged[-1][2] = max(merged[-1][2], group[2])
-            else:
-                merged.append(list(group))
-        if len(merged) > 1 and merged[0][2] - merged[0][1] < min_ad_s:
-            merged[1][1] = min(merged[1][1], merged[0][1])
-            merged.pop(0)
+        if len(groups) > 1:
+            # 短于 min_ad_s 的组不能单独成事件，但也不能丢：它可能是被切碎的同一
+            # 条创意，直接丢弃会让整条创意从输出里消失（盲测 71 少了一个 TP）。
+            for group in groups:
+                if merged and group[2] - group[1] < min_ad_s:
+                    merged[-1][2] = max(merged[-1][2], group[2])
+                else:
+                    merged.append(list(group))
+            if len(merged) > 1 and merged[0][2] - merged[0][1] < min_ad_s:
+                merged[1][1] = min(merged[1][1], merged[0][1])
+                merged.pop(0)
         if len(merged) < 2:
+            solid.append((start, end))
+            pending.append((event, []))
+            continue
+        pending.append((event, merged))
+    split: list[dict] = []
+    for event, merged in pending:
+        if not merged:
             split.append(event)
             continue
+        pieces: list[dict] = []
         for _, group_start, group_end in merged:
-            split.append(
+            # 解码本身已经给出一条覆盖该创意的事件时，切出来的这一片只是重复检出
+            # （盲测 72 的两个 FP 都是这种形态：cue 切出的片与 learned 事件重叠 95%）。
+            if any(
+                _covered_ratio(group_start, group_end, span) >= COVER_RATIO
+                for span in solid
+            ):
+                continue
+            pieces.append(
                 {
                     **event,
                     "start": round(group_start, 2),
@@ -373,5 +397,7 @@ def split_events_by_brand(
                     "evidence": {**(event.get("evidence") or {}), "brand_split": True},
                 }
             )
-    return split
+        # 全被覆盖时保留原事件，避免一条创意凭空消失。
+        split.extend(pieces or [event])
+    return sorted(split, key=lambda item: float(item.get("start", 0.0)))
 

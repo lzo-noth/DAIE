@@ -298,6 +298,19 @@ class BrandSplitTest(unittest.TestCase):
         )
         self.assertEqual([(e["start_s"], e["end_s"]) for e in split], [(1936.5, 1951.3)])
 
+    def test_piece_covered_by_another_event_is_dropped(self) -> None:
+        # 盲测 72：cue 切出的 Jerry 片段与 learned 事件重叠 95%，两者只能留一条。
+        segments = _segments(
+            (1914.5, 1927.8, "This podcast is supported by Carvana."),
+            (1927.8, 1946.0, "This message comes from Jerry."),
+        )
+        events = [_event(1915.7, 1946.0), _event(1928.6, 1958.7)]
+        split = split_events_by_brand(events, segments, self._results("Carvana", "Jerry"))
+        self.assertEqual(
+            [(event["start_s"], event["end_s"]) for event in split],
+            [(1915.7, 1927.8), (1928.6, 1958.7)],
+        )
+
     def test_missing_results_leave_events_alone(self) -> None:
         segments = _segments((100.0, 120.0, "anything"))
         events = [_event(100.0, 120.0)]
