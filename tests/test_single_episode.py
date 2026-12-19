@@ -20,7 +20,12 @@ from dai_detect.evaluation import evaluate_events, match_events
 from types import SimpleNamespace
 
 from dai_detect.llm import merge_ad_segments
-from dai_detect.single_episode import SingleConfig, _calibration_problems, analyze_single
+from dai_detect.single_episode import (
+    SingleConfig,
+    _calibration_problems,
+    _debug_payload,
+    analyze_single,
+)
 from dai_detect.single_features import WINDOW_FEATURE_SCHEMA, WINDOW_FEATURES, window_labels
 from dai_detect.temporal_decoder import decode_windows
 from scripts.blind_test import _independence_check, _load_ground_truth
@@ -497,6 +502,36 @@ class SingleEpisodeTest(unittest.TestCase):
         payload = json.loads(report.read_text(encoding="utf-8"))
         self.assertEqual(payload["mode"], "single_recording_blind")
         self.assertTrue(payload["ads"], payload)
+
+
+class DebugPayloadTest(unittest.TestCase):
+    def test_payload_reports_window_probabilities_and_edge_profiles(self) -> None:
+        windows = {"times": [0.5, 1.0, 1.5, 2.0]}
+        change = {
+            "times": [i * 0.01 for i in range(600)],
+            "offset_scores": [i / 600.0 for i in range(600)],
+            "onset_scores": [0.0] * 600,
+        }
+        ad = {
+            "start_s": 0.5,
+            "end_s": 2.0,
+            "evidence": {"decoded_start": 0.5, "decoded_end": 2.0},
+        }
+        decoded = [SimpleNamespace(start=0.5, end=2.0)]
+        payload = _debug_payload(windows, [0.1, 0.9, 0.8, 0.2], decoded, [ad], change)
+        self.assertEqual(payload["window_times"], [0.5, 1.0, 1.5, 2.0])
+        self.assertEqual(payload["window_probabilities"], [0.1, 0.9, 0.8, 0.2])
+        self.assertEqual(payload["decoded"], [{"start": 0.5, "end": 2.0}])
+        self.assertEqual(payload["events"][0]["decoded_end"], 2.0)
+        profile = payload["offset_profiles"][0]
+        self.assertEqual(profile["end"], 2.0)
+        self.assertTrue(profile["points"])
+        self.assertEqual(len(profile["points"][0]), 3)
+
+    def test_payload_without_boundary_scores_still_works(self) -> None:
+        payload = _debug_payload({"times": [0.5]}, [0.2], [], [], None)
+        self.assertEqual(payload["offset_profiles"], [])
+        self.assertEqual(payload["events"], [])
 
 
 class StrictCalibrationDeploymentTest(unittest.TestCase):
