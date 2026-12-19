@@ -67,6 +67,7 @@ from dai_detect.speech_cues import (
     CUE_FEATURES,
     CUE_SCHEMA,
     attach_speech_cues,
+    bumper_times,
     marker_times,
     phrase_times,
     repeated_phrase_times,
@@ -1105,11 +1106,23 @@ def _select_boundary_candidate(
     }
 
 
+def _cue_tables(segments: list[dict]) -> dict:
+    """转写侧的时间点与话术锚点只依赖文本，按集算一次即可反复重放。"""
+    if not segments:
+        return {}
+    return {
+        "bumpers": [float(value) for value in bumper_times(segments)],
+        "anchors": [float(value) for value in sponsor_phrase_times(segments)],
+        "repeated": [float(value) for value in repeated_phrase_times(segments)],
+    }
+
+
 def _replay_cue_rules(
     events: list[dict],
     segments: list[dict],
     times: np.ndarray,
     probabilities: np.ndarray,
+    tables: Optional[dict] = None,
     min_ad_s: float = MIN_AD_S,
 ) -> list[dict]:
     """Apply the deployment rule chain so calibration measures the shipped pipeline.
@@ -1121,19 +1134,28 @@ def _replay_cue_rules(
     """
     if not segments:
         return events
-    events = suppress_bumper_reads(events, segments)
-    anchors = sponsor_phrase_times(segments)
+    tables = tables or _cue_tables(segments)
+    anchors = tables.get("anchors") or []
+    bumpers = tables.get("bumpers") or []
+    events = suppress_bumper_reads(events, segments, bumpers=bumpers, sponsors=anchors)
     events = rescue_missed_sponsor_reads(
         events, times, probabilities, anchors, min_ad_s, span_s=1.0
     )
     events = suppress_unanchored_events(events, anchors)
     if 0 < len(anchors) < 3:
-        repeated = repeated_phrase_times(segments)
         events = rescue_missed_sponsor_reads(
-            events, times, probabilities, repeated, min_ad_s, span_s=1.0, floor=0.45
+            events,
+            times,
+            probabilities,
+            tables.get("repeated") or [],
+            min_ad_s,
+            span_s=1.0,
+            floor=0.45,
         )
     events = suppress_uncommercial_events(events, segments, anchors)
-    return trim_event_tails(events, segments, anchors, min_ad_s)
+    return trim_event_tails(
+        events, segments, anchors, min_ad_s, bumpers=bumpers
+    )
 
 
 def _choose_boundary_thresholds(
@@ -1238,6 +1260,7 @@ def _choose_boundary_thresholds(
                 {
                     "events": events,
                     "segments": sample.segments,
+                    "cue": _cue_tables(sample.segments),
                     "probabilities": probabilities,
                     "window_times": sample.windows["times"],
                     "onset_scores": _predict(onset_head, features) if events else None,
@@ -1303,6 +1326,7 @@ def _choose_boundary_thresholds(
                         item["segments"],
                         item["window_times"],
                         item["probabilities"],
+                        item.get("cue"),
                     )
             else:
                 refined = []

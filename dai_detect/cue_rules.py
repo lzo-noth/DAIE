@@ -205,14 +205,25 @@ def suppress_uncommercial_events(
     return kept
 
 
-def suppress_bumper_reads(events: list[dict], segments: list[dict] | None) -> list[dict]:
-    """Drop events that start on a bumper/show-furniture line without sponsor cues."""
+def suppress_bumper_reads(
+    events: list[dict],
+    segments: list[dict] | None,
+    bumpers: list[float] | None = None,
+    sponsors: list[float] | None = None,
+) -> list[dict]:
+    """Drop events that start on a bumper/show-furniture line without sponsor cues.
+
+    台标与话术时间点只依赖转写，批量校准里会被反复用到，因此允许调用方预计算
+    后传入，避免每次重放都重新跑一遍正则。
+    """
     if not events or not segments:
         return events
-    bumpers = bumper_times(segments)
+    if bumpers is None:
+        bumpers = bumper_times(segments)
     if not bumpers:
         return events
-    sponsors = sponsor_phrase_times(segments)
+    if sponsors is None:
+        sponsors = sponsor_phrase_times(segments)
     bumpers = np.asarray(bumpers, dtype=np.float64)
     sponsors = np.asarray(sponsors, dtype=np.float64)
 
@@ -241,6 +252,7 @@ def trim_event_tails(
     anchors: list[float] | None = None,
     min_ad_s: float = 10.0,
     blank_gap_s: float = 8.0,
+    bumpers: list[float] | None = None,
 ) -> list[dict]:
     """Shrink the non-ad tail that the decoder swallowed into an event.
     盲测 58 的长尾误报是同一个形态：广告位播完后，解码继续把节目开场
@@ -252,7 +264,9 @@ def trim_event_tails(
     """
     if not events or not segments:
         return events
-    bumpers = [float(value) for value in bumper_times(segments)]
+    if bumpers is None:
+        bumpers = bumper_times(segments)
+    bumpers = [float(value) for value in bumpers]
     if anchors is None:
         anchors = sponsor_phrase_times(segments)
     anchors = [float(value) for value in anchors]
