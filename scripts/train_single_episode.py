@@ -1229,9 +1229,6 @@ def _choose_boundary_thresholds(
                 enter_threshold=enter,
                 exit_threshold=exit_value,
             )
-            events = _replay_cue_rules(
-                events, sample.segments, sample.windows["times"], probabilities
-            )
             features = sample.boundary_features.astype(np.float32)
             ground_truth = [
                 {"start_s": float(ad["start_s"]), "end_s": float(ad["end_s"])}
@@ -1240,6 +1237,9 @@ def _choose_boundary_thresholds(
             stored.append(
                 {
                     "events": events,
+                    "segments": sample.segments,
+                    "probabilities": probabilities,
+                    "window_times": sample.windows["times"],
                     "onset_scores": _predict(onset_head, features) if events else None,
                     "offset_scores": _predict(offset_head, features) if events else None,
                     "times": np.arange(len(features)) * sample.change_grid_s,
@@ -1296,6 +1296,14 @@ def _choose_boundary_thresholds(
                 refined = refine_events(
                     item["events"], change, search_s=DEFAULT_SEARCH_S, min_duration=MIN_AD_S
                 )
+                # 部署顺序是 解码 → 精修 → 文本规则；校准必须复现同一顺序。
+                if item.get("segments"):
+                    refined = _replay_cue_rules(
+                        refined,
+                        item["segments"],
+                        item["window_times"],
+                        item["probabilities"],
+                    )
             else:
                 refined = []
             metrics = evaluate_events(

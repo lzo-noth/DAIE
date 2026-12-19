@@ -420,6 +420,36 @@ class BoundaryThresholdCalibrationTest(unittest.TestCase):
         self.assertEqual(onset_metrics["event_recall"], 1.0)
         self.assertEqual(offset_metrics["matched_events"], 3)
 
+    def test_transcript_segments_do_not_break_the_replay(self) -> None:
+        # 训练重放曾把 DecodedEvent 直接交给文本规则而抛 TypeError；规则现在在
+        # 精修之后运行，事件已经是 dict，且校准测的是部署端同一条链路。
+        for sample in self.samples:
+            sample.segments = [
+                {
+                    "start_s": 11.0,
+                    "end_s": 15.0,
+                    "text": "This message comes from Squarespace.",
+                }
+            ]
+        onset, offset, onset_metrics, _ = _choose_boundary_thresholds(
+            [0, 1, 2],
+            self.samples,
+            self.onset_X,
+            self.onset_y,
+            self.offset_X,
+            self.offset_y,
+            [0, 1, 2],
+            self.X,
+            self.y,
+            self.offsets,
+            seed=3,
+            provisional_threshold=0.5,
+        )
+        self.assertGreaterEqual(onset, 0.2)
+        self.assertLessEqual(offset, 0.8)
+        self.assertEqual(onset_metrics["coverage"]["pipeline_folds_completed"], 3)
+        self.assertGreaterEqual(onset_metrics["event_recall"], 0.9)
+
     def test_missing_boundary_heads_are_reported_not_pretended(self) -> None:
         onset_y = [np.zeros_like(values) for values in self.onset_y]
         onset, _, onset_metrics, _ = _choose_boundary_thresholds(
