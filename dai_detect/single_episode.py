@@ -147,9 +147,14 @@ def _debug_payload(
     }
     if not change:
         return payload
-    grid = [float(value) for value in change.get("times") or []]
-    offset = [float(value) for value in change.get("offset_scores") or []]
-    onset = [float(value) for value in change.get("onset_scores") or []]
+    grid_values = change.get("times")
+    offset_values = change.get("offset_scores")
+    onset_values = change.get("onset_scores")
+    if grid_values is None or offset_values is None:
+        return payload
+    grid = [float(value) for value in grid_values]
+    offset = [float(value) for value in offset_values]
+    onset = [] if onset_values is None else [float(value) for value in onset_values]
     if not grid or not offset:
         return payload
     step_s = grid[1] - grid[0] if len(grid) > 1 else 0.01

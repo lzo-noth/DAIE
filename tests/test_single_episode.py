@@ -506,11 +506,12 @@ class SingleEpisodeTest(unittest.TestCase):
 
 class DebugPayloadTest(unittest.TestCase):
     def test_payload_reports_window_probabilities_and_edge_profiles(self) -> None:
-        windows = {"times": [0.5, 1.0, 1.5, 2.0]}
+        windows = {"times": np.asarray([0.5, 1.0, 1.5, 2.0])}
+        # 真实调用里边界分数是 numpy 数组，直接 `or []` 会抛 ValueError。
         change = {
-            "times": [i * 0.01 for i in range(600)],
-            "offset_scores": [i / 600.0 for i in range(600)],
-            "onset_scores": [0.0] * 600,
+            "times": np.arange(600) * 0.01,
+            "offset_scores": np.arange(600) / 600.0,
+            "onset_scores": np.zeros(600),
         }
         ad = {
             "start_s": 0.5,
