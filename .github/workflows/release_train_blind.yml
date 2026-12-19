@@ -288,6 +288,7 @@ jobs:
             "${decoding[@]}" \
             "${args[@]}" \
             --reports-out-dir out/release/blind_reports \
+            --debug-dump-dir out/release/blind_debug \
             --out out/release/blind_summary.json
       - name: Drop audio snapshots before upload
         if: always()

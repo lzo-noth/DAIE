@@ -336,6 +336,11 @@ def main() -> int:
         help="要求两个模型都通过 deployment_calibration 校准验收",
     )
     parser.add_argument(
+        "--debug-dump",
+        default="",
+        help="把窗口概率曲线与终点附近的边界分数写到该文件（长尾诊断用）",
+    )
+    parser.add_argument(
         "--feed",
         default="",
         help="输入音频所属节目；用于检查该 feed 是否参与训练",
@@ -414,9 +419,17 @@ def main() -> int:
         asr_model=args.asr_model or None,
         require_models=args.require_models,
         require_calibrated_models=args.require_calibrated_models,
+        debug=bool(args.debug_dump),
     )
     progress = None if args.quiet else lambda message: print(message, file=sys.stderr, flush=True)
     timeline = analyze_single(args.audio, cfg, progress=progress)
+    if args.debug_dump:
+        debug = timeline.pop("_debug", {})
+        debug["audio"] = str(args.audio)
+        Path(args.debug_dump).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.debug_dump).write_text(
+            json.dumps(debug, ensure_ascii=False), encoding="utf-8"
+        )
     if args.out:
         write_timeline(args.out, timeline)
 

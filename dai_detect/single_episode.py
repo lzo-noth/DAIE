@@ -68,6 +68,9 @@ class SingleConfig:
     # 逐段的 LLM 判定（品牌/是否广告）。只用于把连播广告位按品牌切成独立创意，
     # 缺失时该规则自动跳过，不影响其余流程。
     transcript_results: Optional[dict] = None
+    # 诊断开关：把窗口概率曲线与事件端点附近的边界分数一并写进时间轴，
+    # 用于离线分析长尾误差；默认关闭，不影响正常输出。
+    debug: bool = False
     # 转写里的台标语/赞助商话术是声学之外的独立证据：默认开启这两条后处理规则。
     cue_rules: bool = True
     # 没有现成转写时允许调用离线 ASR（faster-whisper）生成词级时间。
@@ -105,6 +108,67 @@ def _config_payload(cfg: "SingleConfig") -> dict:
     """Serialise the run config without embedding the word timings."""
     payload = asdict(cfg)
     payload.pop("transcript_segments", None)
+    return payload
+
+
+def _debug_payload(
+    windows: dict,
+    probabilities,
+    decoded: list,
+    ads: list[dict],
+    change: Optional[dict],
+) -> dict:
+    """Per-episode diagnostics for the boundary long tail.
+
+    只记录定位长尾所需的最小信息：窗口概率曲线（决定解码器在哪里结束事件）、
+    解码器给出的原始区间，以及每条最终事件终点前后各一段 offset 分数曲线。
+    边界分数是 10 ms 栅格，这里按 0.1 s 抽样，避免产物膨胀。
+    """
+    times = np.asarray(windows["times"], dtype=np.float64)
+    scores = np.asarray(probabilities, dtype=np.float64)
+    payload = {
+        "window_times": [round(float(value), 2) for value in times],
+        "window_probabilities": [round(float(value), 3) for value in scores],
+        "decoded": [
+            {"start": round(float(event.start), 2), "end": round(float(event.end), 2)}
+            for event in decoded
+        ],
+        "events": [
+            {
+                "start": round(float(ad.get("start_s", 0.0)), 2),
+                "end": round(float(ad.get("end_s", 0.0)), 2),
+                "decoded_start": (ad.get("evidence") or {}).get("decoded_start"),
+                "decoded_end": (ad.get("evidence") or {}).get("decoded_end"),
+            }
+            for ad in ads
+        ],
+        "offset_profiles": [],
+    }
+    if not change:
+        return payload
+    grid = np.asarray(change.get("times"), dtype=np.float64)
+    offset = np.asarray(change.get("offset_scores", []), dtype=np.float64)
+    onset = np.asarray(change.get("onset_scores", []), dtype=np.float64)
+    if len(grid) == 0 or len(offset) == 0:
+        return payload
+    for ad in ads:
+        end = float(ad.get("end_s", 0.0))
+        low = int(np.searchsorted(grid, end - 3.0, side="left"))
+        high = int(np.searchsorted(grid, end + 22.0, side="right"))
+        step = max(1, int(round(0.1 / max(1e-6, float(grid[1] - grid[0])))))
+        payload["offset_profiles"].append(
+            {
+                "end": round(end, 2),
+                "points": [
+                    [
+                        round(float(grid[index]), 2),
+                        round(float(offset[index]), 3),
+                        round(float(onset[index]), 3),
+                    ]
+                    for index in range(low, high, step)
+                ],
+            }
+        )
     return payload
 
 
@@ -250,6 +314,7 @@ def analyze_single(
         exit_threshold=exit_threshold,
     )
 
+    change: Optional[dict] = None
     if cfg.refine:
         change = score_boundaries(mono, forensic, boundary_model)
         if cfg.transcript_segments is not None:
@@ -328,7 +393,6 @@ def analyze_single(
             }
         )
     ads.sort(key=lambda item: item["start"])
-
     kind = "learned" if not isinstance(model, HeuristicAdModel) else "heuristic"
     payload = {
         "version": TIMELINE_VERSION,
@@ -383,6 +447,8 @@ def analyze_single(
     }
     if progress:
         progress(f"完成: {len(ads)} 个广告区间")
+    if cfg.debug:
+        payload["_debug"] = _debug_payload(windows, probabilities, decoded, ads, change)
     return payload
 
 

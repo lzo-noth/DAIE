@@ -359,6 +359,11 @@ def _run_row(row: dict, args: argparse.Namespace, base: Path) -> dict:
             command += ["--feed-key", str(row["feed_key"])]
         if args.allow_training_overlap:
             command.append("--allow-training-overlap")
+        if getattr(args, "debug_dump_dir", ""):
+            command += [
+                "--debug-dump",
+                str(Path(args.debug_dump_dir) / (Path(audio).stem + ".debug.json")),
+            ]
         if args.allow_audio_mismatch:
             command.append("--allow-audio-mismatch")
         if args.allow_nonhuman_ground_truth:
@@ -419,6 +424,11 @@ def main() -> int:
     parser.add_argument("--require-calibrated-models", action="store_true")
     parser.add_argument("--require-independent-test", action="store_true")
     parser.add_argument("--allow-training-overlap", action="store_true")
+    parser.add_argument(
+        "--debug-dump-dir",
+        default="",
+        help="把每集的窗口概率曲线与终点边界分数写到该目录（长尾诊断用）",
+    )
     parser.add_argument("--allow-audio-mismatch", action="store_true")
     parser.add_argument("--max-fp-per-hour", type=float, default=ACCEPTANCE["false_positives_per_hour"])
     parser.add_argument(
