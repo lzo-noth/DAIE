@@ -36,6 +36,7 @@ from .cue_rules import (
 from .single_features import build_windows
 from .speech_cues import (
     attach_speech_cues,
+    align_to_segment_starts,
     marker_times,
     phrase_times,
     repeated_phrase_times,
@@ -327,7 +328,9 @@ def analyze_single(
         if cfg.transcript_segments is not None:
             change = {
                 **change,
-                "cue_starts": marker_times(cfg.transcript_segments),
+                "cue_starts": align_to_segment_starts(
+                    marker_times(cfg.transcript_segments), cfg.transcript_segments
+                ),
                 "cue_phrases": phrase_times(cfg.transcript_segments),
             }
         events = refine_events(decoded, change, search_s=cfg.search_s, min_duration=cfg.min_ad_s)

@@ -66,6 +66,7 @@ from dai_detect.single_episode import extract_features
 from dai_detect.speech_cues import (
     CUE_FEATURES,
     CUE_SCHEMA,
+    align_to_segment_starts,
     attach_speech_cues,
     marker_times,
     phrase_times,
@@ -188,7 +189,9 @@ def _extract_episode(job: dict) -> dict:
         "change_times": change["times"],
         "scores": heuristic_boundary_scores(change["features"]),
         "cue_starts": (
-            marker_times(job["segments"]) if job.get("segments") is not None else []
+            align_to_segment_starts(marker_times(job["segments"]), job["segments"])
+            if job.get("segments") is not None
+            else []
         ),
         "cue_phrases": (
             phrase_times(job["segments"]) if job.get("segments") is not None else []

@@ -5,7 +5,33 @@ import unittest
 import numpy as np
 
 from dai_detect import asr
-from dai_detect.speech_cues import CUE_FEATURES, attach_speech_cues, cue_matrix
+from dai_detect.speech_cues import (
+    CUE_FEATURES,
+    align_to_segment_starts,
+    attach_speech_cues,
+    cue_matrix,
+)
+
+
+class SegmentAlignmentTest(unittest.TestCase):
+    def test_marker_moves_to_the_start_of_its_segment(self) -> None:
+        segments = [
+            {"start_s": 100.0, "end_s": 104.0, "text": "This message comes from Squarespace."},
+            {"start_s": 104.0, "end_s": 108.0, "text": "Use code NEW20 at checkout."},
+        ]
+        # 词级中点在段内 102.0 附近，对齐后应回到 100.0
+        self.assertEqual(align_to_segment_starts([102.0], segments), [100.0])
+        self.assertEqual(align_to_segment_starts([106.5], segments), [104.0])
+
+    def test_time_outside_any_segment_is_kept(self) -> None:
+        segments = [{"start_s": 100.0, "end_s": 104.0, "text": "hello"}]
+        self.assertEqual(align_to_segment_starts([50.0, 200.0], segments), [50.0, 200.0])
+
+    def test_duplicates_collapse_and_missing_inputs_pass_through(self) -> None:
+        segments = [{"start_s": 100.0, "end_s": 104.0, "text": "hello"}]
+        self.assertEqual(align_to_segment_starts([101.0, 102.0], segments), [100.0])
+        self.assertEqual(align_to_segment_starts([], segments), [])
+        self.assertEqual(align_to_segment_starts([5.0], None), [5.0])
 
 
 class SpeechCueTest(unittest.TestCase):
